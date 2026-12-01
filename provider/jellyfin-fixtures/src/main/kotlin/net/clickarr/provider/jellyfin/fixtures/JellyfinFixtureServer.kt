@@ -88,6 +88,8 @@ class JellyfinFixtureServer : AutoCloseable {
             path == "/System/Info" -> ok(systemInfo())
             path == "/UserViews" -> ok(list(JellyfinCatalog.libraries.map { (id, type) -> library(id, type) }))
             path == "/Items" -> ok(items(url))
+            segments.size == 2 && segments[0] == "Items" ->
+                JellyfinCatalog.byId(segments[1])?.let { ok(item(it)) } ?: notFound()
             path.endsWith("/PlaybackInfo") -> ok(playbackInfo(segments[1], request))
             segments.size == 3 && segments[0] == "Shows" && segments[2] == "Episodes" ->
                 ok(list(episodesOf(segments[1]).reversed().map(::item)))

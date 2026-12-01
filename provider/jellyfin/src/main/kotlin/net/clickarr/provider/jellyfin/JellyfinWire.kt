@@ -76,6 +76,7 @@ internal data class JfStream(
     @SerialName("Language") val language: String? = null,
     @SerialName("DisplayTitle") val displayTitle: String? = null,
     @SerialName("IsExternal") val isExternal: Boolean = false,
+    @SerialName("IsForced") val isForced: Boolean = false,
     @SerialName("IsTextSubtitleStream") val isText: Boolean = false,
     @SerialName("DeliveryMethod") val deliveryMethod: String? = null,
     @SerialName("DeliveryUrl") val deliveryUrl: String? = null,

@@ -203,11 +203,13 @@ class TuneController(
     private suspend fun loadContent(airing: Airing, offset: Duration): Outcome<Unit> {
         val provider = providers(airing.entry.ref.provider)
             ?: return Outcome.Failure(ClickarrError.Unsupported("No server for ${airing.entry.ref.provider.value}"))
-        return when (val source = provider.playbackSource(airing.entry.ref, profile, offset, captions(), playbackChoice())) {
+        val cap = captions()
+        return when (val source = provider.playbackSource(airing.entry.ref, profile, offset, cap, playbackChoice())) {
             is Outcome.Success -> {
                 currentSource = source.value
                 currentProvider = provider
                 engine.load(source.value)
+                syncCaptions(cap)
                 engine.play()
                 Outcome.Success(Unit)
             }
@@ -215,6 +217,14 @@ class TuneController(
                 Log.w(TAG) { "playbackSource failed for ${airing.entry.title}: ${source.error.message}" }
                 source
             }
+        }
+    }
+
+    private fun syncCaptions(cap: CaptionRequest?) {
+        when {
+            cap == null -> engine.setCaptions(false, null)
+            cap.streamId != null -> engine.selectSubtitle(cap.streamId, cap.language, cap.embeddedIndex)
+            else -> engine.setCaptions(true, cap.language)
         }
     }
 

@@ -31,10 +31,12 @@ import net.clickarr.ui.design.ClickarrTextStyles
 
 /** Full-height Audio & video list over the player. Back dismisses only this panel. */
 @Composable
-fun StreamOptionsPanel(streams: StreamOptionsController, onDismiss: () -> Unit) {
+fun StreamOptionsPanel(streams: StreamOptionsController, globalCaptions: Boolean, onDismiss: () -> Unit) {
     val options by streams.options.collectAsState()
     val selectedMedia by streams.selectedMedia.collectAsState()
     val selectedAudio by streams.selectedAudio.collectAsState()
+    val selectedSubtitle by streams.selectedSubtitle.collectAsState()
+    val effectiveSubtitle = selectedSubtitle ?: if (globalCaptions) SUBTITLE_AUTO_ID else SUBTITLE_OFF_ID
     val firstFocus = remember { FocusRequester() }
     BackHandler(onBack = onDismiss)
     LaunchedEffect(options) { runCatching { firstFocus.requestFocus() } }
@@ -79,6 +81,37 @@ fun StreamOptionsPanel(streams: StreamOptionsController, onDismiss: () -> Unit) 
                             option.label,
                             selected = option.id == selectedAudio,
                             onClick = { streams.pickAudio(option.id, option.language) },
+                        )
+                    }
+                }
+                if (options.subtitles.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Subtitles",
+                            style = ClickarrTextStyles.LabelAllCaps,
+                            color = ClickarrColors.TextMuted,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                    item {
+                        StreamRow(
+                            "Off",
+                            selected = effectiveSubtitle == SUBTITLE_OFF_ID,
+                            onClick = { streams.pickSubtitle(null) },
+                        )
+                    }
+                    item {
+                        StreamRow(
+                            "Auto",
+                            selected = effectiveSubtitle == SUBTITLE_AUTO_ID,
+                            onClick = { streams.pickSubtitle(AUTO_SUBTITLE_OPTION) },
+                        )
+                    }
+                    itemsIndexed(options.subtitles) { _, option ->
+                        StreamRow(
+                            option.label,
+                            selected = effectiveSubtitle == option.id,
+                            onClick = { streams.pickSubtitle(option) },
                         )
                     }
                 }

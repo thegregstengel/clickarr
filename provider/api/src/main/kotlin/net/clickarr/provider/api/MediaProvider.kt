@@ -135,8 +135,16 @@ data class DeviceProfile(
     }
 }
 
-/** Captions are wanted; [language] is the viewer's preferred ISO 639-2 code ("eng"), or null for any. */
-data class CaptionRequest(val language: String?)
+/**
+ * Captions are wanted; [language] is the viewer's preferred ISO 639-2 code ("eng"), or null for any.
+ * When [streamId] is set, that specific subtitle stream is requested instead of automatic language choice;
+ * [embeddedIndex] identifies an embedded container track's 0-based subtitle ordinal for direct play.
+ */
+data class CaptionRequest(
+    val language: String?,
+    val streamId: String? = null,
+    val embeddedIndex: Int? = null,
+)
 
 /**
  * In-player stream pick for the current programme. Null [mediaId]/[audioId] mean Auto: the provider's usual
@@ -154,13 +162,32 @@ data class VideoOption(val id: String, val label: String, val duration: Duration
 /** One audio track on the chosen (or default) version. */
 data class AudioOption(val id: String, val label: String, val language: String? = null)
 
+/** One subtitle track on the chosen (or default) version. */
+data class SubtitleOption(
+    val id: String,
+    val label: String,
+    val language: String? = null,
+    val forced: Boolean = false,
+    val external: Boolean = false,
+    /** 0-based index among embedded subtitle streams in the container, or null for external files. */
+    val embeddedIndex: Int? = null,
+)
+
 data class PlaybackOptions(
     val videos: List<VideoOption> = emptyList(),
     val audios: List<AudioOption> = emptyList(),
+    val subtitles: List<SubtitleOption> = emptyList(),
 )
 
 /** A subtitle file the player can load alongside the video. */
-data class Subtitle(val url: String, val mimeType: String, val language: String?, val label: String?)
+data class Subtitle(
+    val url: String,
+    val mimeType: String,
+    val language: String?,
+    val label: String?,
+    val id: String? = null,
+    val forced: Boolean = false,
+)
 
 sealed interface PlaybackSource {
     val url: String

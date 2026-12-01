@@ -120,10 +120,30 @@ class JellyfinProviderContractTest : MediaProviderContractTest() {
         val direct = jellyfin().playbackSource(ref("movie-goonies"), DeviceProfile.Conservative, 0.minutes).value()
         direct.shouldBeInstanceOf<PlaybackSource.DirectPlay>()
         val sub = direct.subtitles.single()
+        sub.id shouldBe "2"
         sub.url shouldContain "/Subtitles/2/0/Stream.srt"
         sub.url shouldContain "ApiKey=fixture-token"
         sub.mimeType shouldBe "application/x-subrip"
         sub.language shouldBe "eng"
+    }
+
+    @Test
+    fun `playbackOptions lists Jellyfin subtitle tracks and JellyfinProfile honors explicit streamId`() = runTest {
+        val p = jellyfin()
+        val gooniesSubs = p.playbackOptions(ref("movie-goonies")).value().subtitles
+        gooniesSubs.map { it.id } shouldContainExactly listOf("2")
+        gooniesSubs.single().external shouldBe true
+        gooniesSubs.single().embeddedIndex shouldBe null
+
+        val bttfSubs = p.playbackOptions(ref("movie-bttf")).value().subtitles
+        bttfSubs.map { it.id } shouldContainExactly listOf("2")
+        bttfSubs.single().external shouldBe false
+        bttfSubs.single().embeddedIndex shouldBe 0
+
+        val forced = JfStream("Subtitle", index = 3, codec = "srt", language = "eng", isForced = true, isText = true)
+        val full = JfStream("Subtitle", index = 4, codec = "pgssub", language = "eng", isForced = false, isText = false)
+        JellyfinProfile.choose(listOf(forced, full), CaptionRequest("eng"))?.index shouldBe 4
+        JellyfinProfile.choose(listOf(forced, full), CaptionRequest("eng", streamId = "3"))?.index shouldBe 3
     }
 
     @Test

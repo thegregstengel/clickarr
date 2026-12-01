@@ -140,11 +140,47 @@ class PlexProviderContractTest : MediaProviderContractTest() {
     fun `a transcode burns the chosen subtitle in when captions are on, and asks for none when they are off`() = runTest {
         val on = plex().playbackSource(ref("103"), DeviceProfile.Conservative, 0.minutes, CaptionRequest("eng")).value()
         on.url shouldContain "subtitles=burn"
+        on.url shouldContain "directStream=0"
         on.url shouldContain "subtitleStreamID=9304"
         fixtures.requests.any { it.method == "PUT" && it.path!!.startsWith("/library/parts/2003?subtitleStreamID=9304") } shouldBe true
         val off = plex().playbackSource(ref("103"), DeviceProfile.Conservative, 0.minutes).value()
         off.url shouldContain "subtitles=none"
+        off.url shouldContain "directStream=1"
         off.url shouldNotContain "subtitleStreamID"
+    }
+
+    @Test
+    fun `explicit subtitle pick chooses that track on transcode and burns external image subtitles`() = runTest {
+        val p = plex()
+        val picked = p.playbackSource(ref("103"), DeviceProfile.Conservative, 0.minutes, CaptionRequest("eng", streamId = "9302")).value()
+        picked.shouldBeInstanceOf<PlaybackSource.Hls>()
+        picked.url shouldContain "subtitles=burn"
+        picked.url shouldContain "directStream=0"
+        picked.url shouldContain "subtitleStreamID=9302"
+
+        val extSrt = p.playbackSource(ref("104"), DeviceProfile.Conservative, 0.minutes, CaptionRequest("eng", streamId = "9402")).value()
+        extSrt.shouldBeInstanceOf<PlaybackSource.DirectPlay>()
+        extSrt.subtitles.single().id shouldBe "9402"
+
+        val extPgs = p.playbackSource(ref("104"), DeviceProfile.Conservative, 0.minutes, CaptionRequest("eng", streamId = "9403")).value()
+        extPgs.shouldBeInstanceOf<PlaybackSource.Hls>()
+        extPgs.url shouldContain "subtitles=burn"
+        extPgs.url shouldContain "directStream=0"
+        extPgs.url shouldContain "subtitleStreamID=9403"
+    }
+
+    @Test
+    fun `playbackOptions exposes embedded and external subtitle tracks with ordinals`() = runTest {
+        val p = plex()
+        val embedded = p.playbackOptions(ref("103")).value().subtitles
+        embedded.map { it.id } shouldContainExactly listOf("9302", "9303", "9304")
+        embedded.map { it.embeddedIndex } shouldContainExactly listOf(0, 1, 2)
+        embedded[1].forced shouldBe true
+
+        val external = p.playbackOptions(ref("104")).value().subtitles
+        external.map { it.id } shouldContainExactly listOf("9402", "9403")
+        external.map { it.external } shouldContainExactly listOf(true, true)
+        external.map { it.embeddedIndex } shouldContainExactly listOf(null, null)
     }
 
     @Test

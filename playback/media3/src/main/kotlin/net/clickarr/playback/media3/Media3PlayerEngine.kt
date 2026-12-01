@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import net.clickarr.core.common.Log
 import net.clickarr.core.common.Redact
 import net.clickarr.playback.core.EngineAudioTrack
+import net.clickarr.playback.core.EngineSubtitleTrack
 import net.clickarr.playback.core.PlayerEngine
 import net.clickarr.playback.core.PlayerEvent
 import net.clickarr.provider.api.PlaybackSource
@@ -80,12 +81,17 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
         )
     }
 
+    private data class SubtitlePick(val trackId: String, val language: String?, val embeddedIndex: Int?)
+
     private var loaded: PlaybackSource? = null
     private var captionsOn = false
+    private var sidecarIds: Set<String> = emptySet()
+    private var chosenSubtitle: SubtitlePick? = null
 
     override fun load(source: PlaybackSource) {
         dataSourceFactory.setDefaultRequestProperties(source.headers)
         loaded = source
+        sidecarIds = (source as? PlaybackSource.DirectPlay)?.subtitles?.mapNotNull { it.id }?.toSet().orEmpty()
         val item = MediaItem.Builder()
             .setUri(source.url)
             .apply {
@@ -96,9 +102,11 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
                         setSubtitleConfigurations(
                             source.subtitles.map { s ->
                                 MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(s.url))
+                                    .setId(s.id)
                                     .setMimeType(s.mimeType)
                                     .setLanguage(s.language)
                                     .setLabel(s.label)
+                                    .setSelectionFlags(if (s.forced) C.SELECTION_FLAG_FORCED else 0)
                                     .build()
                             },
                         )
@@ -128,6 +136,7 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
 
     override fun setCaptions(enabled: Boolean, language: String?): Boolean {
         captionsOn = enabled
+        chosenSubtitle = null
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
             .setPreferredTextLanguage(language)
@@ -168,6 +177,51 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
         return true
     }
 
+    override fun subtitleTracks(): List<EngineSubtitleTrack> {
+        if (loaded !is PlaybackSource.DirectPlay) return emptyList()
+        return player.currentTracks.groups
+            .filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+            .mapIndexed { i, g ->
+                val f = g.mediaTrackGroup.getFormat(0)
+                val id = g.mediaTrackGroup.id ?: f.id ?: "s$i"
+                EngineSubtitleTrack(
+                    id = id,
+                    language = f.language,
+                    label = f.label ?: f.language ?: "Subtitle ${i + 1}",
+                    forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0,
+                )
+            }
+    }
+
+    override fun selectSubtitle(trackId: String?, language: String?, embeddedIndex: Int?): Boolean {
+        if (trackId == null) return setCaptions(false, null)
+        val pick = SubtitlePick(trackId, language, embeddedIndex)
+        captionsOn = true
+        chosenSubtitle = pick
+        val current = player.currentTracks
+        return when {
+            loaded is PlaybackSource.Hls -> false
+            current.groups.isEmpty() -> {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setPreferredTextLanguage(language)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .build()
+                true
+            }
+            else -> {
+                val group = findSubtitleGroup(current, pick)?.takeIf { it.isSupported }
+                if (group != null) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                        .build()
+                }
+                group != null
+            }
+        }
+    }
+
     /** ExoPlayer leaves text off when no track matches the language; with captions on, any track beats none. */
     private fun pickTextTrackIfNeeded(tracks: Tracks) {
         if (!captionsOn) return
@@ -180,11 +234,43 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
                 }
             }
         }
+        val explicit = chosenSubtitle
+        if (explicit != null) {
+            val match = findSubtitleGroup(tracks, explicit)
+            if (match != null && match.isSupported && !match.isSelected) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setOverrideForType(TrackSelectionOverride(match.mediaTrackGroup, 0))
+                    .build()
+            }
+            return
+        }
         val text = all.filter { it.isSupported }
         if (text.isEmpty() || text.any { it.isSelected }) return
+        val best = text.firstOrNull { (it.mediaTrackGroup.getFormat(0).selectionFlags and C.SELECTION_FLAG_FORCED) == 0 }
+            ?: text.first()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setOverrideForType(TrackSelectionOverride(text.first().mediaTrackGroup, 0))
+            .setOverrideForType(TrackSelectionOverride(best.mediaTrackGroup, 0))
             .build()
+    }
+
+    private fun findSubtitleGroup(tracks: Tracks, pick: SubtitlePick): Tracks.Group? {
+        val allText = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val byId = allText.withIndex().firstOrNull { (i, g) ->
+            val f = g.mediaTrackGroup.getFormat(0)
+            g.mediaTrackGroup.id == pick.trackId || f.id == pick.trackId || "s$i" == pick.trackId
+        }?.value
+        if (byId != null) return byId
+        if (pick.embeddedIndex != null) {
+            val embedded = allText.filter { g ->
+                val f = g.mediaTrackGroup.getFormat(0)
+                f.id !in sidecarIds && g.mediaTrackGroup.id !in sidecarIds
+            }
+            embedded.getOrNull(pick.embeddedIndex)?.let { return it }
+        }
+        return pick.language?.let { lang ->
+            allText.firstOrNull { it.isSupported && it.mediaTrackGroup.getFormat(0).language.equals(lang, ignoreCase = true) }
+        }
     }
 
     override fun position(): Duration? = if (player.mediaItemCount == 0) null else player.currentPosition.milliseconds
