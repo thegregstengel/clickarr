@@ -12,18 +12,18 @@ import net.clickarr.core.model.OrderingMode
  */
 internal object EpisodeRunOrder {
     fun permutation(entries: List<LineupEntry>, order: OrderingMode, runs: EpisodeRuns, random: DeterministicRandom): IntArray {
-        val streams = LinkedHashMap<String, MutableList<Int>>()
-        entries.forEachIndexed { i, e -> streams.getOrPut(e.group ?: "#$i") { ArrayList() }.add(i) }
-        val perStream = streams.values.map { indices -> chop(indices, runs, random) }
+        val perStream = chopStreams(entries, runs, random)
         val dealt: List<List<Int>> = when (order) {
             OrderingMode.SEQUENTIAL -> roundRobin(perStream)
-            OrderingMode.SHUFFLE -> {
-                val all = perStream.flatten()
-                val p = random.permutation(all.size)
-                List(all.size) { all[p[it]] }
-            }
+            OrderingMode.SHUFFLE -> ShuffleOrder.spacedShuffle(perStream.flatten(), entries, random)
         }
         return dealt.flatten().toIntArray()
+    }
+
+    fun chopStreams(entries: List<LineupEntry>, runs: EpisodeRuns, random: DeterministicRandom): List<List<List<Int>>> {
+        val streams = LinkedHashMap<String, MutableList<Int>>()
+        entries.forEachIndexed { i, e -> streams.getOrPut(e.group ?: "#$i") { ArrayList() }.add(i) }
+        return streams.values.map { indices -> chop(indices, runs, random) }
     }
 
     private fun chop(indices: List<Int>, runs: EpisodeRuns, random: DeterministicRandom): List<List<Int>> {
@@ -38,7 +38,7 @@ internal object EpisodeRunOrder {
     }
 
     /** One run from each stream in turn until all are spent, so two shows alternate instead of one playing out. */
-    private fun roundRobin(perStream: List<List<List<Int>>>): List<List<Int>> {
+    fun roundRobin(perStream: List<List<List<Int>>>): List<List<Int>> {
         val out = ArrayList<List<Int>>()
         val longest = perStream.maxOfOrNull { it.size } ?: 0
         for (round in 0 until longest) perStream.forEach { stream -> stream.getOrNull(round)?.let { out += it } }

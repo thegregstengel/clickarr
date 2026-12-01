@@ -53,6 +53,11 @@ class PlayerViewModel @Inject constructor(
 
     /** Captions on or off; starts from Settings, Playback (or the TV's own setting), switched by holding OK. */
     val captions: StateFlow<Boolean> = deps.prefs.captions.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** Settings, Playback, Match frame rate: off (default), seamless, or always. */
+    val frameRateMatch: StateFlow<String> =
+        deps.prefs.frameRateMatch.stateIn(viewModelScope, SharingStarted.Eagerly, DevicePrefs.FRAME_RATE_OFF)
+
     private val captionLanguage: String? = runCatching { java.util.Locale.getDefault().isO3Language }.getOrNull()
 
     private val preferredAudioLang: StateFlow<String?> =
@@ -150,6 +155,9 @@ class PlayerViewModel @Inject constructor(
         promos.start(controller.state, promoOn)
         reporter.start(controller.state)
         viewModelScope.launch { captions.collect { on -> engine.setCaptions(on, captionLanguage) } }
+        viewModelScope.launch {
+            frameRateMatch.collect { mode -> engine.setFrameRateMatching(mode != DevicePrefs.FRAME_RATE_OFF) }
+        }
     }
 
     /** "Captions on" for a moment after the viewer switches them. */

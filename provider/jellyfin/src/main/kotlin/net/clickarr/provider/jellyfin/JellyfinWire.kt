@@ -35,6 +35,7 @@ internal data class JfItem(
     @SerialName("Type") val type: String = "",
     @SerialName("CollectionType") val collectionType: String? = null,
     @SerialName("ProductionYear") val year: Int? = null,
+    @SerialName("PremiereDate") val premiereDate: String? = null,
     @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
     @SerialName("Genres") val genres: List<String> = emptyList(),
     @SerialName("Studios") val studios: List<JfNamed> = emptyList(),

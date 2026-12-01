@@ -198,4 +198,72 @@ class CyclicLineupStrategyTest {
         threads.forEach { it.join() }
         errors shouldBe emptyList()
     }
+
+    @Test
+    fun `shuffled lineups never repeat the same item across cycle boundaries`() = runBlocking {
+        val strategy = CyclicLineupStrategy()
+        checkAll(150, Arb.int(2..25), Arb.long()) { count, seed ->
+            val l = lineup(entries(*IntArray(count) { 30 }))
+            val ch = channel(order = OrderingMode.SHUFFLE, seed = seed)
+            val cycleDuration = (count * 30).minutes
+            var prevLast = strategy.airingsBetween(ch, l, anchor, anchor + cycleDuration).last().entry.ref
+            for (cycle in 1..6) {
+                val start = anchor + (cycleDuration * cycle)
+                val airings = strategy.airingsBetween(ch, l, start, start + cycleDuration)
+                airings.size shouldBe count
+                airings.map { it.entry.ref }.toSet().size shouldBe count
+                (airings.first().entry.ref == prevLast) shouldBe false
+                prevLast = airings.last().entry.ref
+            }
+        }
+    }
+
+    @Test
+    fun `sparse shows in a mixed shuffled pool are spaced evenly rather than clumping`() {
+        val mixed = buildList {
+            repeat(50) { i -> add(LineupEntry(MediaRef(provider, NativeItemId("a-$i")), 30.minutes, "Show A", group = "show-a")) }
+            repeat(7) { i -> add(LineupEntry(MediaRef(provider, NativeItemId("b-$i")), 30.minutes, "Show B", group = "show-b")) }
+            repeat(3) { i -> add(LineupEntry(MediaRef(provider, NativeItemId("c-$i")), 30.minutes, "Show C", group = "show-c")) }
+        }
+        val strategy = CyclicLineupStrategy()
+        val l = lineup(mixed)
+        val ch = channel(order = OrderingMode.SHUFFLE, seed = 1337L)
+        val cycleLen = (mixed.size * 30).minutes
+        for (cycle in 0 until 20) {
+            val start = anchor + (cycleLen * cycle)
+            val airings = strategy.airingsBetween(ch, l, start, start + cycleLen)
+            val sparsePositions = airings.mapIndexedNotNull { idx, a -> idx.takeIf { a.entry.group == "show-c" } }
+            sparsePositions.size shouldBe 3
+            val minGap = sparsePositions.zipWithNext { a, b -> b - a }.min()
+            (minGap >= 8) shouldBe true
+        }
+    }
+
+    @Test
+    fun `scheduler v3 mixed-show shuffle avoids same-show boundary repeats and agrees across instances`() {
+        val mixed = buildList {
+            repeat(4) { i -> add(LineupEntry(MediaRef(provider, NativeItemId("a-$i")), 30.minutes, "Show A", group = "show-a")) }
+            repeat(4) { i -> add(LineupEntry(MediaRef(provider, NativeItemId("b-$i")), 30.minutes, "Show B", group = "show-b")) }
+            repeat(4) { i -> add(LineupEntry(MediaRef(provider, NativeItemId("c-$i")), 30.minutes, "Show C", group = "show-c")) }
+        }
+        val l = lineup(mixed)
+        val ch = channel(order = OrderingMode.SHUFFLE, seed = 42L)
+        val a = CyclicLineupStrategy()
+        val b = CyclicLineupStrategy()
+        val cycleLen = (mixed.size * 30).minutes
+        var prev = a.airingsBetween(ch, l, anchor, anchor + cycleLen).last().entry
+        for (cycle in 1..25) {
+            val start = anchor + (cycleLen * cycle)
+            val cycleA = a.airingsBetween(ch, l, start, start + cycleLen)
+            val cycleB = b.airingsBetween(ch, l, start, start + cycleLen)
+            cycleA shouldBe cycleB
+            (cycleA.first().entry.ref == prev.ref) shouldBe false
+            (cycleA.first().entry.group == prev.group) shouldBe false
+            prev = cycleA.last().entry
+        }
+        // Direct jump 100,000 cycles ahead stays O(1) and identical across instances.
+        val farAt = anchor + (cycleLen * 100_000) + 12.minutes
+        a.airingAt(ch, l, farAt) shouldBe b.airingAt(ch, l, farAt)
+        SCHEDULER_VERSION shouldBe 3
+    }
 }

@@ -61,6 +61,28 @@ internal fun PlaybackPane(vm: PlaybackSettingsViewModel = hiltViewModel()) {
         "Default audio track when a programme has more than one. The in-player Audio & video panel can pick a " +
             "track for the current programme; that language is remembered for the next tune on this TV.",
     )
+    val frameRate by vm.frameRateMatch.collectAsState()
+    PaneLabel("Match frame rate")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PaneChip("Off", selected = frameRate == DevicePrefs.FRAME_RATE_OFF) {
+            vm.setFrameRateMatch(DevicePrefs.FRAME_RATE_OFF)
+        }
+        PaneChip("Seamless", selected = frameRate == DevicePrefs.FRAME_RATE_SEAMLESS) {
+            vm.setFrameRateMatch(DevicePrefs.FRAME_RATE_SEAMLESS)
+        }
+        PaneChip("Always", selected = frameRate == DevicePrefs.FRAME_RATE_ALWAYS) {
+            vm.setFrameRateMatch(DevicePrefs.FRAME_RATE_ALWAYS)
+        }
+    }
+    PaneCaption(
+        when (frameRate) {
+            DevicePrefs.FRAME_RATE_SEAMLESS ->
+                "Matches the video frame rate only when this TV supports seamless switching without a blank screen."
+            DevicePrefs.FRAME_RATE_ALWAYS ->
+                "Switches the TV refresh rate to match movies and shows. Expect a brief blank screen when changing channels."
+            else -> "Keeps the TV at its current refresh rate so channel changes stay fast."
+        },
+    )
     SleepBlock(vm)
 }
 

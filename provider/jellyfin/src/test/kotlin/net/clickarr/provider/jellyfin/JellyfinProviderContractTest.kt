@@ -222,4 +222,24 @@ class JellyfinProviderContractTest : MediaProviderContractTest() {
         page.total shouldBe 4
         fixtures.requests.last().path!! shouldContain "startIndex=2&limit=1"
     }
+
+    @Test
+    fun `jellyfinHlsDelivery distinguishes Remux from Transcode`() {
+        jellyfinHlsDelivery(
+            "/videos/1/master.m3u8?TranscodeReasons=ContainerNotSupported,AudioCodecNotSupported",
+            burningSubtitles = false,
+        ) shouldBe net.clickarr.provider.api.StreamDelivery.REMUX
+        jellyfinHlsDelivery(
+            "/videos/1/master.m3u8?TranscodeReasons=ContainerNotSupported&VideoCodec=copy",
+            burningSubtitles = true,
+        ) shouldBe net.clickarr.provider.api.StreamDelivery.TRANSCODE
+        jellyfinHlsDelivery(
+            "/videos/1/master.m3u8?TranscodeReasons=VideoCodecNotSupported",
+            burningSubtitles = false,
+        ) shouldBe net.clickarr.provider.api.StreamDelivery.TRANSCODE
+        jellyfinHlsDelivery(
+            "/videos/1/master.m3u8?VideoCodec=copy",
+            burningSubtitles = false,
+        ) shouldBe net.clickarr.provider.api.StreamDelivery.REMUX
+    }
 }

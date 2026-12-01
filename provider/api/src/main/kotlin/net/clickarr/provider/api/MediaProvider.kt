@@ -189,12 +189,21 @@ data class Subtitle(
     val forced: Boolean = false,
 )
 
+/** How the media server is delivering the current stream to the player. */
+enum class StreamDelivery(val label: String) {
+    DIRECT_PLAY("Direct Play"),
+    REMUX("Remux"),
+    TRANSCODE("Transcode"),
+}
+
 sealed interface PlaybackSource {
     val url: String
     val headers: Map<String, String>
 
     /** The offset the player must still seek to. Zero when the server applied it (transcodes). */
     val startAt: Duration
+
+    val delivery: StreamDelivery
 
     data class DirectPlay(
         override val url: String,
@@ -203,7 +212,9 @@ sealed interface PlaybackSource {
         val mimeType: String?,
         /** Subtitle files that sit beside the video; subtitles inside the container are found by the player. */
         val subtitles: List<Subtitle> = emptyList(),
-    ) : PlaybackSource
+    ) : PlaybackSource {
+        override val delivery: StreamDelivery get() = StreamDelivery.DIRECT_PLAY
+    }
 
     data class Hls(
         override val url: String,
@@ -211,5 +222,6 @@ sealed interface PlaybackSource {
         override val startAt: Duration,
         /** Provider-specific session handle, passed back to [MediaProvider.endPlayback]. */
         val sessionId: String,
+        override val delivery: StreamDelivery = StreamDelivery.TRANSCODE,
     ) : PlaybackSource
 }

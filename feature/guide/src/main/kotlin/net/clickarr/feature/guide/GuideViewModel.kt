@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.toInstant
@@ -66,8 +67,16 @@ class GuideViewModel @Inject constructor(
     private val _window = MutableStateFlow<Window?>(null)
     val window: StateFlow<Window?> = _window.asStateFlow()
 
-    /** What the preview card shows for the focused program: synopsis and a thumbnail URL from the server. */
-    data class Preview(val ref: MediaRef, val summary: String?, val thumbUrl: String?)
+    /** What the preview card shows for the focused program: synopsis, original air/release date, rating, and thumbnail. */
+    data class Preview(
+        val ref: MediaRef,
+        val summary: String?,
+        val thumbUrl: String?,
+        val airDate: LocalDate? = null,
+        val year: Int? = null,
+        val contentRating: String? = null,
+        val isEpisode: Boolean = false,
+    )
 
     private val _preview = MutableStateFlow<Preview?>(null)
     val preview: StateFlow<Preview?> = _preview.asStateFlow()
@@ -96,8 +105,21 @@ class GuideViewModel @Inject constructor(
                 is Show -> item.summary
                 else -> null
             }
+            val airDate = when (item) {
+                is Episode -> item.airDate
+                is Movie -> item.airDate
+                else -> null
+            }
             val art = item.artwork.thumb ?: item.artwork.poster
-            val preview = Preview(ref, summary, art?.let { provider.artworkUrl(it, ArtworkSize.THUMB) })
+            val preview = Preview(
+                ref = ref,
+                summary = summary,
+                thumbUrl = art?.let { provider.artworkUrl(it, ArtworkSize.THUMB) },
+                airDate = airDate,
+                year = item.year,
+                contentRating = item.contentRating,
+                isEpisode = item is Episode,
+            )
             previews[ref] = preview
             _preview.value = preview
         }

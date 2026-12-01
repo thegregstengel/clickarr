@@ -16,6 +16,7 @@ import net.clickarr.core.model.NativeItemId
 import net.clickarr.core.model.Playlist
 import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.Show
+import net.clickarr.provider.api.parseIsoDate
 
 /** Plex wire types to normalized model. Pure functions; unit tested with fixtures. */
 internal class PlexMapper(private val provider: ProviderId) {
@@ -63,6 +64,7 @@ internal class PlexMapper(private val provider: ProviderId) {
         runtime = runtime(m),
         media = versions(m),
         contentRating = m.contentRating?.trim()?.takeIf { it.isNotEmpty() },
+        airDate = parseIsoDate(m.originallyAvailableAt),
     )
 
     fun episode(m: PlexMetadata) = Episode(
@@ -79,6 +81,7 @@ internal class PlexMapper(private val provider: ProviderId) {
         episodeIndex = m.index ?: 0,
         runtime = runtime(m),
         media = versions(m),
+        airDate = parseIsoDate(m.originallyAvailableAt),
     )
 
     fun collection(m: PlexMetadata) = Collection(ref(m.ratingKey), m.title, itemCount = m.childCount)

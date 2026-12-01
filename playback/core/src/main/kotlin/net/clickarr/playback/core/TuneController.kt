@@ -29,6 +29,7 @@ import net.clickarr.provider.api.DeviceProfile
 import net.clickarr.provider.api.MediaProvider
 import net.clickarr.provider.api.PlaybackChoice
 import net.clickarr.provider.api.PlaybackSource
+import net.clickarr.provider.api.StreamDelivery
 
 /**
  * Turns "this channel, right now" into player commands and keeps the illusion of a live broadcast:
@@ -96,7 +97,7 @@ class TuneController(
 
     /** Change channel. Calls arriving within [debounce] of each other only act on the last one. */
     fun tune(channel: Channel) {
-        _state.update { it.copy(channel = channel, airing = null, next = null, status = TuneStatus.Loading) }
+        _state.update { it.copy(channel = channel, airing = null, next = null, status = TuneStatus.Loading, delivery = null) }
         tuneJob?.cancel()
         tuneJob = scope.launch {
             delay(debounce)
@@ -152,18 +153,25 @@ class TuneController(
             val current = airing
             val next = strategy.next(channel, lineup, current)
             _state.update {
-                it.copy(channel = channel, airing = current, next = next, status = TuneStatus.Loading, position = Duration.ZERO)
+                it.copy(
+                    channel = channel,
+                    airing = current,
+                    next = next,
+                    status = TuneStatus.Loading,
+                    position = Duration.ZERO,
+                    delivery = null,
+                )
             }
             val now = clock.now()
             val offset = (now - current.start).coerceAtLeast(Duration.ZERO)
             if (now < current.contentEnd) {
                 when (val loaded = loadContent(current, offset)) {
                     is Outcome.Success -> Unit
-                    is Outcome.Failure -> _state.update { it.copy(status = TuneStatus.Unavailable(loaded.error.message)) }
+                    is Outcome.Failure -> _state.update { it.copy(status = TuneStatus.Unavailable(loaded.error.message), delivery = null) }
                 }
             } else {
                 engine.stop()
-                _state.update { it.copy(status = TuneStatus.Filler) }
+                _state.update { it.copy(status = TuneStatus.Filler, delivery = null) }
             }
             waitForBoundary(current)
             releaseCurrent()
@@ -208,6 +216,7 @@ class TuneController(
             is Outcome.Success -> {
                 currentSource = source.value
                 currentProvider = provider
+                _state.update { it.copy(delivery = source.value.delivery) }
                 engine.load(source.value)
                 syncCaptions(cap)
                 engine.play()
@@ -319,6 +328,8 @@ data class TuneState(
     val status: TuneStatus = TuneStatus.Idle,
     /** Last observed player position. Updated on the drift interval, not every frame. */
     val position: Duration = Duration.ZERO,
+    /** How the media server is delivering the active stream (Direct Play, Remux, or Transcode). */
+    val delivery: StreamDelivery? = null,
 ) {
     /** Where the channel is within the current slot, by the schedule rather than the player. */
     fun slotPosition(now: Instant): Duration? = airing?.let { (now - it.start).coerceIn(Duration.ZERO, it.end - it.start) }

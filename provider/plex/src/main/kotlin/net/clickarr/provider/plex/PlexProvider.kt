@@ -247,12 +247,17 @@ class PlexProvider(
 
 internal fun DeviceProfile.canDirectPlay(media: PlexMedia): Boolean {
     val container = media.container?.lowercase().orEmpty()
-    val video = media.videoCodec?.lowercase().orEmpty()
     val audio = media.audioCodec?.lowercase().orEmpty()
+    return container in containers && audio in audioCodecs && canDirectStreamVideo(media)
+}
+
+/** True when the video track itself fits this device profile so Plex can copy video (remux) instead of re-encoding it. */
+internal fun DeviceProfile.canDirectStreamVideo(media: PlexMedia): Boolean {
+    val video = media.videoCodec?.lowercase().orEmpty()
     val videoOk = video in videoCodecs || (video == "hevc" && supportsHevc)
     val sizeOk = (media.height ?: 0) <= maxHeight && (media.width ?: 0) <= maxWidth
     val bitrateOk = (media.bitrate ?: 0) <= (maxBitrateKbps ?: Int.MAX_VALUE)
-    return container in containers && videoOk && audio in audioCodecs && sizeOk && bitrateOk
+    return videoOk && sizeOk && bitrateOk
 }
 
 /** Index of the chosen Media, or 0 for Auto. */

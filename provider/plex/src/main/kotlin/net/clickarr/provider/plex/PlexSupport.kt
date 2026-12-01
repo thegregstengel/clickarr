@@ -9,6 +9,7 @@ import net.clickarr.provider.api.DeviceProfile
 import net.clickarr.provider.api.Page
 import net.clickarr.provider.api.PageOf
 import net.clickarr.provider.api.PlaybackSource
+import net.clickarr.provider.api.StreamDelivery
 import net.clickarr.provider.api.pageTotalWhenUnknown
 import okhttp3.HttpUrl
 
@@ -81,7 +82,18 @@ internal suspend fun plexTranscodeSource(i: PlexTranscodeInput): PlaybackSource.
         "X-Plex-Product" to "Clickarr",
         "X-Plex-Token" to i.token,
     )
-    return PlaybackSource.Hls(url = hls.toString(), headers = emptyMap(), startAt = Duration.ZERO, sessionId = session)
+    val delivery = if (i.burn == null && i.media != null && i.profile.canDirectStreamVideo(i.media)) {
+        StreamDelivery.REMUX
+    } else {
+        StreamDelivery.TRANSCODE
+    }
+    return PlaybackSource.Hls(
+        url = hls.toString(),
+        headers = emptyMap(),
+        startAt = Duration.ZERO,
+        sessionId = session,
+        delivery = delivery,
+    )
 }
 
 internal suspend fun plexSyncPartStreams(

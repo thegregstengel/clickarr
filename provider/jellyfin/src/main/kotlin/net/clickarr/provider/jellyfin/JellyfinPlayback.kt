@@ -11,6 +11,7 @@ import net.clickarr.provider.api.PageOf
 import net.clickarr.provider.api.PlaybackChoice
 import net.clickarr.provider.api.PlaybackOptions
 import net.clickarr.provider.api.PlaybackSource
+import net.clickarr.provider.api.StreamDelivery
 import net.clickarr.provider.api.Subtitle
 import net.clickarr.provider.api.SubtitleOption
 import net.clickarr.provider.api.VideoOption
@@ -72,9 +73,41 @@ internal fun jellyfinDecide(input: JellyfinDecideInput, wire: JellyfinPlayWire):
             headers = headers,
             startAt = input.startAt,
             sessionId = input.session ?: hls.queryParameter("PlaySessionId").orEmpty(),
+            delivery = jellyfinHlsDelivery(transcode, burningSubtitles = burn != null),
         ),
     )
 }
+
+/**
+ * Classifies a Jellyfin HLS stream as [StreamDelivery.REMUX] when only container or audio stands in the
+ * way (or Jellyfin explicitly copies video) and subtitles are not being burned in.
+ */
+internal fun jellyfinHlsDelivery(transcodeUrl: String, burningSubtitles: Boolean): StreamDelivery {
+    if (burningSubtitles) return StreamDelivery.TRANSCODE
+    if (Regex("[?&]VideoCodec=copy(?:&|$)", RegexOption.IGNORE_CASE).containsMatchIn(transcodeUrl)) {
+        return StreamDelivery.REMUX
+    }
+    val reasons = Regex("[?&]TranscodeReasons=([^&]*)").find(transcodeUrl)?.groupValues?.get(1)
+        ?.split(",", "%2C")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+    return if (reasons.isNotEmpty() && reasons.all { it in REMUX_ONLY_REASONS }) {
+        StreamDelivery.REMUX
+    } else {
+        StreamDelivery.TRANSCODE
+    }
+}
+
+private val REMUX_ONLY_REASONS = setOf(
+    "ContainerNotSupported",
+    "AudioCodecNotSupported",
+    "AudioChannelsNotSupported",
+    "AudioBitrateNotSupported",
+    "AudioSampleRateNotSupported",
+    "AudioBitDepthNotSupported",
+    "AudioProfileNotSupported",
+)
 
 internal fun jellyfinOptionsFrom(item: JfItem, mediaId: String? = null): PlaybackOptions {
     val sources = item.mediaSources

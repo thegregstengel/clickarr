@@ -73,13 +73,7 @@ class CyclicLineupStrategy : ScheduleStrategy {
         val key = LayoutKey(lineup.id.value, channel.seed, channel.order, channel.slotRounding, channel.runs, cycle)
         synchronized(layoutLock) { layouts[key] }?.let { return it }
         val n = lineup.entries.size
-        val runs = channel.runs
-        val random = DeterministicRandom.forCycle(channel.seed, cycle)
-        val perm = when {
-            runs != null -> EpisodeRunOrder.permutation(lineup.entries, channel.order, runs, random)
-            channel.order == OrderingMode.SEQUENTIAL -> IntArray(n) { it }
-            else -> random.permutation(n)
-        }
+        val perm = ShuffleOrder.permutation(lineup.entries, channel.order, channel.runs, channel.seed, cycle)
         val prefix = LongArray(n + 1)
         for (i in 0 until n) prefix[i + 1] = prefix[i] + geometry.slotsMs[perm[i]]
         val layout = CycleLayout(perm, prefix)

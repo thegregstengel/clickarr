@@ -63,6 +63,9 @@ fun PlayerScreen(
     val sleepState by viewModel.sleep.state.collectAsState()
     val miniGuide by viewModel.miniGuide.collectAsState()
     val streamPanel by viewModel.streams.open.collectAsState()
+    val frameRateMatch by viewModel.frameRateMatch.collectAsState()
+    val videoFrameRate by viewModel.engine.videoFrameRate.collectAsState()
+    MatchDisplayRefreshRate(frameRateMatch, videoFrameRate)
     // Back arrives as a key on Fire OS but through the back dispatcher on newer Android (predictive back),
     // so it is handled here rather than in the key map: close the stream panel, mini-guide, then overlay, then leave.
     // Always consume Back: when sleep UI is up, wake/dismiss it. Leaving Back unhandled finishes the Activity

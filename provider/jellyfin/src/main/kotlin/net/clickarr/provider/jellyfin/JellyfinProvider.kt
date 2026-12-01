@@ -260,6 +260,6 @@ class JellyfinProvider(
         private const val IDS_PER_REQUEST = 100
         private const val ARTWORK_QUALITY = 90
         private const val SHOW_FIELDS = "Genres,Studios,Overview,ChildCount,RecursiveItemCount,ProductionYear"
-        private const val PLAYABLE_FIELDS = "Genres,Studios,Overview,ProductionYear,MediaSources"
+        private const val PLAYABLE_FIELDS = "Genres,Studios,Overview,ProductionYear,PremiereDate,MediaSources"
     }
 }
