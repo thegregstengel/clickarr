@@ -294,4 +294,16 @@ class TuneControllerTest {
         controller.state.value.airing.shouldNotBeNull().entry.title shouldBe nextEntries[0].title
         controller.state.value.channel?.lineup shouldBe nextLineup.id
     }
+
+    @Test
+    fun `tune state exposes stream delivery and clears it on stop`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 5.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(301)
+        runCurrent()
+        h.controller.state.value.delivery shouldBe net.clickarr.provider.api.StreamDelivery.DIRECT_PLAY
+
+        h.controller.stop()
+        h.controller.state.value.delivery shouldBe null
+    }
 }

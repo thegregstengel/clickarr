@@ -17,6 +17,7 @@ import net.clickarr.core.model.Playlist
 import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.Season
 import net.clickarr.core.model.Show
+import net.clickarr.provider.api.parseIsoDate
 
 /** Pure mapping from Jellyfin's JSON to Clickarr's model. Artwork paths carry the image tag so caches stay correct. */
 internal class JellyfinMapper(private val provider: ProviderId) {
@@ -78,6 +79,7 @@ internal class JellyfinMapper(private val provider: ProviderId) {
         runtime = runtime(v),
         media = versions(v),
         summary = v.overview,
+        airDate = parseIsoDate(v.premiereDate),
     )
 
     fun movie(v: JfItem) = Movie(
@@ -95,6 +97,7 @@ internal class JellyfinMapper(private val provider: ProviderId) {
         media = versions(v),
         summary = v.overview,
         contentRating = v.officialRating?.trim()?.takeIf { it.isNotEmpty() },
+        airDate = parseIsoDate(v.premiereDate),
     )
 
     fun collection(v: JfItem) = Collection(ref(v.id), v.name, v.childCount)

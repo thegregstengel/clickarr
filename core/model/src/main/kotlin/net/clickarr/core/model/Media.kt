@@ -1,6 +1,7 @@
 package net.clickarr.core.model
 
 import kotlin.time.Duration
+import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
 
 /** The media servers Clickarr connects to (ADR 0022); a TV uses one at a time. */
@@ -109,6 +110,8 @@ data class Episode(
     override val media: List<MediaVersion> = emptyList(),
     /** The server's synopsis, for the guide's preview card. */
     val summary: String? = null,
+    /** Original broadcast date (Plex originallyAvailableAt, Jellyfin PremiereDate). */
+    val airDate: LocalDate? = null,
 ) : MediaItem, Playable
 
 @Serializable
@@ -124,6 +127,8 @@ data class Movie(
     /** The server's synopsis, for the guide's preview card. */
     val summary: String? = null,
     override val contentRating: String? = null,
+    /** Original theatrical or release date (Plex originallyAvailableAt, Jellyfin PremiereDate). */
+    val airDate: LocalDate? = null,
 ) : MediaItem, Playable
 
 /** [itemCount] is how many titles the server says it holds, when it says (Plex childCount, Jellyfin ChildCount). */

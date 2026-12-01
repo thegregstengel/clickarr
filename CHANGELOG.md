@@ -11,6 +11,9 @@ second release the same day); the household protocol, scheduler, and database ca
 - Custom channel Library picker: added a **Ratings** multi-select filter (backed by Plex `contentRating` and Jellyfin `OfficialRating`), active filter counts on filter buttons, and content-rating display on title rows (#48).
 - Suggest channels: expanded suggestions from 12 to up to 24 channels, adding TV network and movie studio starters alongside reruns, collections, genres, decades, movie channels, and playlists (#15).
 - Player Audio & video panel: added a **Subtitles** track picker (Off, Auto, and every embedded or external subtitle track for the current program) for Plex and Jellyfin (#39).
+- Guide preview and details cards: display original air or release dates (Plex `originallyAvailableAt`, Jellyfin `PremiereDate`) and content ratings, and widened the guide channel column to reduce channel-name truncation (#38).
+- Playback polish: added a subtle stream-delivery badge (**Direct Play**, **Remux**, or **Transcode**) to the channel overlay and an opt-in **Match frame rate** setting (`Off`, `Seamless`, or `Always`) under Settings, Playback (#40).
+- Scheduler v3: prevented immediate same-item and same-show repeats across shuffled cycle boundaries and evenly spaced sparse shows inside mixed shuffled pools while keeping schedules deterministic in O(1) cycle lookback (#49).
 
 ### Fixed
 

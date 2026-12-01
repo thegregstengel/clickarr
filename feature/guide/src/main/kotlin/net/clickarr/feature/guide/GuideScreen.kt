@@ -77,6 +77,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
 import net.clickarr.core.common.AppTime
 import net.clickarr.core.model.Airing
 import net.clickarr.core.model.Channel
@@ -87,7 +88,7 @@ import net.clickarr.ui.design.ClickarrTextStyles
 import net.clickarr.ui.design.GlyphIcon
 import net.clickarr.ui.design.clickarrFocusable
 
-private val CHANNEL_COLUMN = 248.dp
+private val CHANNEL_COLUMN = 288.dp
 private val ROW_HEIGHT = 64.dp
 private val HEADER_HEIGHT = 40.dp
 // Twice the first cut's height: the thumbnail stays 16:9 and the synopsis gets room to read.
@@ -219,6 +220,7 @@ private fun GuideBody(
                     DetailsCard(
                         channel = ch,
                         airing = a,
+                        preview = preview?.takeIf { it.ref == a.entry.ref },
                         onTune = { actions.onTune(ch) },
                         onClose = {
                             actions.onDetails(null)
@@ -483,7 +485,7 @@ private fun ChannelCell(
         modifier
             .width(CHANNEL_COLUMN)
             .fillMaxHeight()
-            .padding(end = 16.dp)
+            .padding(end = 12.dp)
             .clickarrFocusable(
                 interaction,
                 idleColor = if (isCurrent) ClickarrColors.AccentPrimaryDeep else ClickarrColors.BgPanel,
@@ -504,7 +506,7 @@ private fun ChannelCell(
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(channel.number.toString(), style = ClickarrTextStyles.RowTitle, modifier = Modifier.width(48.dp))
+        Text(channel.number.toString(), style = ClickarrTextStyles.RowTitle, modifier = Modifier.width(44.dp))
         Text(
             channel.name.uppercase(),
             style = ClickarrTextStyles.LabelAllCaps.copy(fontSize = 14.sp, lineHeight = 17.sp, letterSpacing = 0.5.sp),
@@ -600,7 +602,13 @@ private fun handleCellKey(e: KeyEvent, current: Boolean, a: CellActions): Boolea
 
 /** Details for a program that is not on now: OK on a future cell (design language, "Details"). */
 @Composable
-private fun DetailsCard(channel: Channel, airing: Airing, onTune: () -> Unit, onClose: () -> Unit) {
+private fun DetailsCard(
+    channel: Channel,
+    airing: Airing,
+    preview: GuideViewModel.Preview?,
+    onTune: () -> Unit,
+    onClose: () -> Unit,
+) {
     val tuneFocus = remember { FocusRequester() }
     LaunchedEffect(airing) { runCatching { tuneFocus.requestFocus() } }
     BackHandler(onBack = onClose)
@@ -619,7 +627,11 @@ private fun DetailsCard(channel: Channel, airing: Airing, onTune: () -> Unit, on
         Text(airing.entry.title, style = ClickarrTextStyles.ProgramTitle, maxLines = 2)
         airing.entry.subtitle?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary) }
         Text(
-            "${timeOfDay(airing.start)} – ${timeOfDay(airing.end)}",
+            listOfNotNull(
+                "${timeOfDay(airing.start)} – ${timeOfDay(airing.end)}",
+                previewReleaseLabel(preview),
+                preview?.contentRating,
+            ).joinToString("  ·  "),
             style = ClickarrTextStyles.Secondary,
             color = ClickarrColors.TextSecondary,
         )
@@ -668,10 +680,16 @@ private fun PreviewCard(airing: Airing?, preview: GuideViewModel.Preview?) {
             Text(airing.entry.title, style = ClickarrTextStyles.ProgramTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val slot = "${timeOfDay(airing.start)} – ${timeOfDay(airing.end)}"
             Text(
-                listOfNotNull(airing.entry.subtitle, slot).joinToString("   "),
+                listOfNotNull(
+                    airing.entry.subtitle,
+                    slot,
+                    previewReleaseLabel(preview),
+                    preview?.contentRating,
+                ).joinToString("  ·  "),
                 style = ClickarrTextStyles.Secondary,
                 color = ClickarrColors.TextSecondary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             preview?.summary?.let {
                 Text(
@@ -696,6 +714,17 @@ private fun headerLabel(instant: Instant): String {
 }
 
 private fun timeOfDay(instant: Instant): String = AppTime.timeOfDay(instant)
+
+internal fun previewReleaseLabel(preview: GuideViewModel.Preview?): String? {
+    preview ?: return null
+    val formatted = preview.airDate?.let(::formatShortDate) ?: preview.year?.toString() ?: return null
+    return if (preview.isEpisode) "Aired $formatted" else formatted
+}
+
+private fun formatShortDate(date: LocalDate): String {
+    val month = date.month.name.lowercase().replaceFirstChar(Char::uppercase).take(3)
+    return "$month ${date.dayOfMonth}, ${date.year}"
+}
 
 /** Frames to wait for a LazyColumn row's FocusRequester to attach after scrollToItem. */
 private const val FOCUS_ATTACH_ATTEMPTS = 16

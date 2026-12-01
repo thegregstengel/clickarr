@@ -1,5 +1,6 @@
 package net.clickarr.provider.api
 
+import kotlinx.datetime.LocalDate
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.MediaFilter
 import net.clickarr.core.model.MediaItem
@@ -81,3 +82,11 @@ private fun String?.matchesAny(wanted: Set<String>): Boolean {
     val value = this?.trim().orEmpty()
     return value.isNotEmpty() && wanted.any { it.trim().equals(value, ignoreCase = true) }
 }
+
+/** Parses an ISO-8601 date prefix (`YYYY-MM-DD`) from Plex `originallyAvailableAt` or Jellyfin `PremiereDate`. */
+fun parseIsoDate(raw: String?): LocalDate? {
+    val trimmed = raw?.trim()?.takeIf { it.length >= ISO_DATE_LENGTH } ?: return null
+    return runCatching { LocalDate.parse(trimmed.substring(0, ISO_DATE_LENGTH)) }.getOrNull()
+}
+
+private const val ISO_DATE_LENGTH = 10

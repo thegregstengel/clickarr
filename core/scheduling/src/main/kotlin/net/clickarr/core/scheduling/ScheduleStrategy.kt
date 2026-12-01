@@ -21,5 +21,9 @@ interface ScheduleStrategy {
 /**
  * Bumped only when a change would make an older build compute a different schedule from the same
  * inputs. Household members refuse state stamped with a newer version (proposal 9.1).
+ *
+ * v1: CyclicLineupStrategy (sequential + Fisher-Yates shuffle).
+ * v2: EpisodeRuns (multi-episode runs per show).
+ * v3: Cycle-boundary anti-repeat and stratified sparse-show spacing in shuffle.
  */
-const val SCHEDULER_VERSION: Int = 2
+const val SCHEDULER_VERSION: Int = 3

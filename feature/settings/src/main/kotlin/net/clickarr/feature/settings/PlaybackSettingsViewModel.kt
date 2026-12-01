@@ -35,6 +35,11 @@ class PlaybackSettingsViewModel @Inject constructor(
 
     fun setCaptions(on: Boolean) = viewModelScope.launch { prefs.setCaptions(on) }
 
+    val frameRateMatch: StateFlow<String> =
+        prefs.frameRateMatch.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), DevicePrefs.FRAME_RATE_OFF)
+
+    fun setFrameRateMatch(mode: String) = viewModelScope.launch { prefs.setFrameRateMatch(mode) }
+
     val preferredAudio: StateFlow<String> =
         audio.preferredLanguage
             .map { it ?: AudioPrefs.AUDIO_DEVICE }

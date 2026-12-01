@@ -222,4 +222,37 @@ class PlexProviderContractTest : MediaProviderContractTest() {
         req.getHeader("X-Plex-Container-Start") shouldBe "200"
         req.getHeader("X-Plex-Container-Size") shouldBe "50"
     }
+
+    @Test
+    fun `stream delivery distinguishes DirectPlay, Remux, and Transcode`() = runTest {
+        val p = plex()
+        val direct = p.playbackSource(ref("104"), DeviceProfile.Conservative, 0.minutes).value()
+        direct.delivery shouldBe net.clickarr.provider.api.StreamDelivery.DIRECT_PLAY
+
+        // Audio-only mismatch (truehd on a 4K HEVC-capable profile) remuxes video when captions are off,
+        // and transcodes when burning subtitles.
+        val audioOnlyMismatch = DeviceProfile.Conservative.copy(
+            maxWidth = 3840, maxHeight = 2160, supportsHevc = true, maxBitrateKbps = null,
+        )
+        val remux = p.playbackSource(ref("103"), audioOnlyMismatch, 0.minutes).value()
+        remux.shouldBeInstanceOf<PlaybackSource.Hls>()
+        remux.delivery shouldBe net.clickarr.provider.api.StreamDelivery.REMUX
+
+        val burn = p.playbackSource(ref("103"), audioOnlyMismatch, 0.minutes, CaptionRequest("eng")).value()
+        burn.shouldBeInstanceOf<PlaybackSource.Hls>()
+        burn.delivery shouldBe net.clickarr.provider.api.StreamDelivery.TRANSCODE
+
+        // Video resolution/codec mismatch transcodes even without captions.
+        val transcode = p.playbackSource(ref("103"), DeviceProfile.Conservative, 0.minutes).value()
+        transcode.shouldBeInstanceOf<PlaybackSource.Hls>()
+        transcode.delivery shouldBe net.clickarr.provider.api.StreamDelivery.TRANSCODE
+    }
+
+    @Test
+    fun `parseIsoDate parses Plex and Jellyfin date strings cleanly`() {
+        net.clickarr.provider.api.parseIsoDate("1994-09-22") shouldBe kotlinx.datetime.LocalDate(1994, 9, 22)
+        net.clickarr.provider.api.parseIsoDate("1999-03-31T00:00:00.0000000Z") shouldBe kotlinx.datetime.LocalDate(1999, 3, 31)
+        net.clickarr.provider.api.parseIsoDate("invalid") shouldBe null
+        net.clickarr.provider.api.parseIsoDate(null) shouldBe null
+    }
 }

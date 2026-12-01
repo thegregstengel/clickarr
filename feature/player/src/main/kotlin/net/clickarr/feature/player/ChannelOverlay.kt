@@ -35,6 +35,7 @@ import net.clickarr.core.common.AppTime
 import net.clickarr.core.model.Airing
 import net.clickarr.playback.core.TuneState
 import net.clickarr.playback.core.TuneStatus
+import net.clickarr.provider.api.StreamDelivery
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrLogoPill
@@ -79,7 +80,10 @@ fun ChannelOverlay(
             }
             Spacer(Modifier.width(20.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(channel.name.uppercase(), style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextSecondary)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(channel.name.uppercase(), style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextSecondary)
+                    state.delivery?.let { DeliveryBadge(it) }
+                }
                 val headline = airing?.entry?.title ?: if (state.status == TuneStatus.Loading) "Tuning…" else "Nothing scheduled"
                 Text(headline, style = ClickarrTextStyles.ProgramTitle, maxLines = 1)
                 airing?.entry?.subtitle?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary) }
@@ -181,6 +185,29 @@ private fun CaptionHint(on: Boolean) {
         )
         Text(if (on) "Hold OK to turn captions off" else "Hold OK for captions", style = ClickarrTextStyles.Caption)
     }
+}
+
+/** Subtle stream-delivery pill next to the channel name while the overlay is visible. */
+@Composable
+private fun DeliveryBadge(delivery: StreamDelivery) {
+    val bg = when (delivery) {
+        StreamDelivery.DIRECT_PLAY -> ClickarrColors.BgSurface
+        StreamDelivery.REMUX -> ClickarrColors.AccentPrimaryDeep
+        StreamDelivery.TRANSCODE -> ClickarrColors.BgSurface
+    }
+    val fg = when (delivery) {
+        StreamDelivery.DIRECT_PLAY -> ClickarrColors.TextSecondary
+        StreamDelivery.REMUX -> ClickarrColors.TextPrimary
+        StreamDelivery.TRANSCODE -> ClickarrColors.AccentGlow
+    }
+    Text(
+        delivery.label,
+        style = ClickarrTextStyles.Caption,
+        color = fg,
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }
 
 /** A short "Captions on" or "Captions off" after switching, top centre, clear of the subtitles at the bottom. */

@@ -18,7 +18,10 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import net.clickarr.core.common.Log
 import net.clickarr.core.common.Redact
 import net.clickarr.playback.core.EngineAudioTrack
@@ -40,6 +43,7 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
     private val dataSourceFactory = OkHttpDataSource.Factory(safeHttp).setUserAgent(userAgent)
     private val exo: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory))
+        .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -55,10 +59,14 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
     private val _events = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 32)
     override val events: SharedFlow<PlayerEvent> = _events
 
+    private val _videoFrameRate = MutableStateFlow<Float?>(null)
+    val videoFrameRate: StateFlow<Float?> = _videoFrameRate.asStateFlow()
+
     init {
         player.addListener(
             object : Player.Listener {
                 override fun onRenderedFirstFrame() {
+                    updateVideoFrameRate(player.currentTracks)
                     _events.tryEmit(PlayerEvent.FirstFrame)
                 }
 
@@ -66,7 +74,10 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
                     if (playbackState == Player.STATE_ENDED) _events.tryEmit(PlayerEvent.Ended)
                 }
 
-                override fun onTracksChanged(tracks: Tracks) = pickTextTrackIfNeeded(tracks)
+                override fun onTracksChanged(tracks: Tracks) {
+                    updateVideoFrameRate(tracks)
+                    pickTextTrackIfNeeded(tracks)
+                }
 
                 override fun onPlayerError(error: PlaybackException) {
                     // The status and path say which side failed (a 404 on a segment is a transcode the server ended).
@@ -128,8 +139,27 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
     }
 
     override fun stop() {
+        _videoFrameRate.value = null
         player.stop()
         player.clearMediaItems()
+    }
+
+    /** Opt-in Media3 seamless frame-rate matching; off by default so channel surfing stays blink-free. */
+    fun setFrameRateMatching(seamless: Boolean) {
+        exo.videoChangeFrameRateStrategy = if (seamless) {
+            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+        } else {
+            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+        }
+    }
+
+    private fun updateVideoFrameRate(tracks: Tracks) {
+        val fromExo = exo.videoFormat?.frameRate?.takeIf { it > 0f }
+        val fromTracks = tracks.groups
+            .firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+            ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).frameRate } }
+            ?.takeIf { it > 0f }
+        _videoFrameRate.value = fromExo ?: fromTracks
     }
 
     override fun seekTo(position: Duration) = player.seekTo(position.inWholeMilliseconds)

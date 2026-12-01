@@ -123,6 +123,13 @@ class DevicePrefs(context: Context) {
         store.edit { it[CAPTIONS] = on }
     }
 
+    /** Settings, Playback, Match frame rate: off (default), seamless, or always. */
+    val frameRateMatch: Flow<String> = store.data.map { it[FRAME_RATE_MATCH] ?: FRAME_RATE_OFF }
+
+    suspend fun setFrameRateMatch(mode: String) {
+        store.edit { it[FRAME_RATE_MATCH] = mode }
+    }
+
     /** Settings, General, Settings lock: the salted hash from [SettingsLock.record], or null when there is no code. */
     val settingsLock: Flow<String?> = store.data.map { it[SETTINGS_LOCK] }
 
@@ -173,7 +180,11 @@ class DevicePrefs(context: Context) {
         private val SETTINGS_LOCK = stringPreferencesKey("settings_lock")
         private val FAVORITES_TAB = booleanPreferencesKey("favorites_tab")
         private val CAPTIONS = booleanPreferencesKey("captions")
+        private val FRAME_RATE_MATCH = stringPreferencesKey("frame_rate_match")
         private val BETWEEN = stringPreferencesKey("between_programs")
+        const val FRAME_RATE_OFF = "off"
+        const val FRAME_RATE_SEAMLESS = "seamless"
+        const val FRAME_RATE_ALWAYS = "always"
         const val BETWEEN_PROMO = "promo"
         const val BETWEEN_COUNTDOWN = "countdown"
         const val WATCH_OFF = "off"

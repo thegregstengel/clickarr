@@ -48,6 +48,16 @@ class DeterministicRandom(seed: Long) {
         }
     }
 
+    /** Uniform non-negative long in [0, bound) using unbiased rejection sampling. */
+    fun nextLong(bound: Long): Long {
+        require(bound > 0L) { "bound must be positive" }
+        val threshold = (Long.MAX_VALUE - bound + 1L) % bound
+        while (true) {
+            val r = nextLong() ushr 1 // uniform in [0, 2^63)
+            if (r >= threshold) return r % bound
+        }
+    }
+
     /** Fisher-Yates shuffle of 0 until n, driven by this generator. */
     fun permutation(n: Int): IntArray {
         val p = IntArray(n) { it }

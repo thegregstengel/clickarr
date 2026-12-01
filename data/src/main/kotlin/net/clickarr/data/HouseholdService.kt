@@ -176,7 +176,12 @@ class HouseholdService @Inject constructor(
     }
 
     private suspend fun startCoordinator(): Outcome<Unit> {
-        val initial = store.loadState() ?: return Outcome.Failure(ClickarrError.Invalid("No household to coordinate"))
+        val loaded = store.loadState() ?: return Outcome.Failure(ClickarrError.Invalid("No household to coordinate"))
+        val initial = if (loaded.schedulerVersion < SCHEDULER_VERSION) {
+            loaded.copy(schedulerVersion = SCHEDULER_VERSION).also { store.saveState(it) }
+        } else {
+            loaded
+        }
         Log.d(TAG) { "starting coordinator for ${initial.household.name} (rev ${initial.revision})" }
         val c = Coordinator(initial, store, systemClock, fingerprint = { DeviceIdentity.fingerprint() })
         c.start()
