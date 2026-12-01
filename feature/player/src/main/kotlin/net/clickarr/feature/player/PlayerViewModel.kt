@@ -61,6 +61,7 @@ class PlayerViewModel @Inject constructor(
         audioPrefs.lastLanguage.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private var choiceProvider: () -> net.clickarr.provider.api.PlaybackChoice? = { null }
+    private var captionsProvider: () -> CaptionRequest? = { if (captions.value) CaptionRequest(captionLanguage) else null }
 
     private val controller = TuneController(
         strategy = deps.strategy,
@@ -71,7 +72,7 @@ class PlayerViewModel @Inject constructor(
         clock = deps.clock,
         scope = viewModelScope,
         requests = TuneRequests(
-            captions = { if (captions.value) CaptionRequest(captionLanguage) else null },
+            captions = { captionsProvider() },
             playbackChoice = { choiceProvider() },
             latestChannel = { id ->
                 deps.channels.applyPendingCutovers()
@@ -97,7 +98,13 @@ class PlayerViewModel @Inject constructor(
                 else -> pref
             }
         },
+        captionLanguage = captionLanguage,
     )
+
+    /** True when captions are currently active (global preference or per-program subtitle pick). */
+    val captionsActive: StateFlow<Boolean> = combine(captions, streams.selectedSubtitle, tune) { global, _, _ ->
+        streams.currentCaptions(global) != null
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val watchMode: StateFlow<WatchReporter.Mode> = deps.prefs.watchReporting
         .map { name -> WatchReporter.Mode.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: WatchReporter.Mode.OFF }
@@ -138,6 +145,7 @@ class PlayerViewModel @Inject constructor(
 
     init {
         choiceProvider = { streams.currentChoice() }
+        captionsProvider = { streams.currentCaptions(captions.value) }
         sleep.start()
         promos.start(controller.state, promoOn)
         reporter.start(controller.state)
@@ -151,6 +159,7 @@ class PlayerViewModel @Inject constructor(
 
     fun toggleCaptions() {
         val on = !captions.value
+        streams.clearSubtitleChoice()
         viewModelScope.launch {
             deps.prefs.setCaptions(on)
             // Captions burned into a transcode need a fresh one; text tracks switch in place.

@@ -12,6 +12,7 @@ import net.clickarr.provider.api.PlaybackChoice
 import net.clickarr.provider.api.PlaybackOptions
 import net.clickarr.provider.api.PlaybackSource
 import net.clickarr.provider.api.Subtitle
+import net.clickarr.provider.api.SubtitleOption
 import net.clickarr.provider.api.VideoOption
 import net.clickarr.provider.api.mimeFor
 import net.clickarr.provider.api.pageTotalWhenUnknown
@@ -98,7 +99,28 @@ internal fun jellyfinOptionsFrom(item: JfItem, mediaId: String? = null): Playbac
             language = s.language,
         )
     }
-    return PlaybackOptions(videos, audios)
+    return PlaybackOptions(videos, audios, jellyfinSubtitleOptions(chosen))
+}
+
+private fun jellyfinSubtitleOptions(source: JfMediaSource?): List<SubtitleOption> {
+    var embeddedOrdinal = 0
+    return source?.streams.orEmpty().filter { it.type == "Subtitle" }.map { s ->
+        val embeddedIndex = if (s.isExternal) null else embeddedOrdinal++
+        val base = s.displayTitle?.takeIf { it.isNotBlank() }
+            ?: listOfNotNull(s.language, s.codec?.uppercase()).joinToString(" · ").ifBlank { "Subtitle ${s.index}" }
+        val extras = buildList {
+            if (s.isForced && !base.contains("forced", ignoreCase = true)) add("Forced")
+            if (s.isExternal && !base.contains("external", ignoreCase = true)) add("External")
+        }
+        SubtitleOption(
+            id = s.index.toString(),
+            label = if (extras.isEmpty()) base else "$base (${extras.joinToString(", ")})",
+            language = s.language,
+            forced = s.isForced,
+            external = s.isExternal,
+            embeddedIndex = embeddedIndex,
+        )
+    }
 }
 
 internal suspend fun <T> jellyfinPage(
@@ -138,7 +160,7 @@ internal fun jellyfinSidecars(source: JfMediaSource, base: String, token: String
         val mime = JellyfinProfile.mimeType(s.codec) ?: return@mapNotNull null
         val withKey = (base.trimEnd('/') + delivery).toHttpUrl().newBuilder()
             .apply { if (!jellyfinUrlHasKey(delivery)) addQueryParameter("ApiKey", token) }.build()
-        Subtitle(withKey.toString(), mime, s.language, s.displayTitle)
+        Subtitle(withKey.toString(), mime, s.language, s.displayTitle, id = s.index.toString(), forced = s.isForced)
     }
 
 private fun jellyfinUrlHasKey(path: String): Boolean =

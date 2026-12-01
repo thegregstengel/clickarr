@@ -1,6 +1,5 @@
 package net.clickarr.provider.plex
 
-import java.util.UUID
 import kotlin.time.Duration
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Log
@@ -159,57 +158,34 @@ class PlexProvider(
             val part = media?.parts?.firstOrNull()
             val subtitles = PlexSubtitles.of(part)
             val audioId = plexAudioStreamId(part, choice)
+            val chosenSub = captions?.let { PlexSubtitles.choose(subtitles, it.language, it.streamId) }
+            val forceBurn = captions?.streamId != null && chosenSub != null && PlexSubtitles.requiresBurnIn(chosenSub)
+            val canDirect = media != null && part?.key != null && profile.canDirectPlay(media)
             val tracks = subtitles.joinToString { "${it.codec}/${it.languageCode}${if (it.key != null) "/file" else ""}" }
-            if (media != null && part?.key != null && profile.canDirectPlay(media)) {
+            if (canDirect && !forceBurn) {
+                val directMedia = checkNotNull(media)
+                val partKey = checkNotNull(part?.key)
                 Log.i(TAG) {
-                    "direct play ${m.title}: ${media.container}/${media.videoCodec}/${media.audioCodec}, " +
+                    "direct play ${m.title}: ${directMedia.container}/${directMedia.videoCodec}/${directMedia.audioCodec}, " +
                         "mediaIndex=$mediaIndex audio=$audioId, subtitles [$tracks]"
                 }
                 Outcome.Success(
                     PlaybackSource.DirectPlay(
-                        url = url(part.key, "X-Plex-Token" to token).toString(),
+                        url = url(partKey, "X-Plex-Token" to token).toString(),
                         headers = emptyMap(),
                         startAt = startAt,
-                        mimeType = mimeFor(media.container),
+                        mimeType = mimeFor(directMedia.container),
                         subtitles = plexSidecars(subtitles) { key -> url(key, "X-Plex-Token" to token).toString() },
                     ),
                 )
             } else {
-                // A transcode starts at the offset on the server, so a separate subtitle file would be out of step;
-                // the chosen track is burned into the picture instead, and "none" keeps a Plex default out of it.
-                val burn = captions?.let { PlexSubtitles.choose(subtitles, it.language) }
-                Log.i(TAG) {
-                    "transcode ${m.title}: ${media?.container}/${media?.videoCodec}/${media?.audioCodec}, " +
-                        "mediaIndex=$mediaIndex audio=$audioId, subtitles [$tracks], " +
-                        "captions ${if (captions == null) "off" else "on, burning ${burn?.let { "${it.id} ${it.codec}" } ?: "nothing"}"}"
-                }
-                if (burn != null && part?.id != null) {
-                    http.touch(url("/library/parts/${part.id}", "subtitleStreamID" to burn.id.toString(), "allParts" to "1"), "PUT")
-                }
-                val session = UUID.randomUUID().toString()
-                val hls = url(
-                    "/video/:/transcode/universal/start.m3u8",
-                    "path" to "/library/metadata/${m.ratingKey}",
-                    "mediaIndex" to mediaIndex.toString(),
-                    "partIndex" to "0",
-                    "protocol" to "hls",
-                    "directPlay" to "0",
-                    "directStream" to "1",
-                    "fastSeek" to "1",
-                    "offset" to startAt.inWholeSeconds.toString(),
-                    "session" to session,
-                    "videoResolution" to "${profile.maxWidth}x${profile.maxHeight}",
-                    "maxVideoBitrate" to profile.maxBitrateKbps?.toString(),
-                    "audioStreamID" to audioId?.toString(),
-                    "subtitles" to if (burn != null) "burn" else "none",
-                    "subtitleStreamID" to burn?.id?.toString(),
-                    "X-Plex-Client-Identifier" to identity.deviceId.value,
-                    "X-Plex-Platform" to identity.platform,
-                    "X-Plex-Product" to "Clickarr",
-                    "X-Plex-Token" to token,
-                )
                 Outcome.Success(
-                    PlaybackSource.Hls(url = hls.toString(), headers = emptyMap(), startAt = Duration.ZERO, sessionId = session),
+                    plexTranscodeSource(
+                        PlexTranscodeInput(
+                            http, base, token, identity, m, media, part, mediaIndex,
+                            profile, startAt, audioId, subtitles, chosenSub, captions != null, tracks,
+                        ),
+                    ),
                 )
             }
         }
@@ -232,7 +208,7 @@ class PlexProvider(
                     language = s.languageCode,
                 )
             }
-            PlaybackOptions(videos, audios)
+            PlaybackOptions(videos, audios, PlexSubtitles.options(part))
         }
 
     override suspend fun endPlayback(source: PlaybackSource): Outcome<Unit> = when (source) {
@@ -312,7 +288,7 @@ internal fun plexSidecars(streams: List<PlexStream>, urlFor: (String) -> String)
     streams.mapNotNull { s ->
         val key = s.key ?: return@mapNotNull null
         val mime = PlexSubtitles.mimeType(s.codec) ?: return@mapNotNull null
-        Subtitle(urlFor(key), mime, s.languageCode, s.displayTitle)
+        Subtitle(urlFor(key), mime, s.languageCode, s.displayTitle, id = s.id.toString(), forced = s.forced)
     }
 
 private const val TAG = "Plex"

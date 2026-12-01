@@ -84,13 +84,18 @@ internal object JellyfinProfile {
         putJsonObject("DeviceProfile") { of(profile).forEach { (k, v) -> put(k, v) } }
     }
 
-    /** The subtitle stream to show for [captions]: the TV's language first, then any, text before image. */
+    /** The subtitle stream to show for [captions]: explicit pick first, else TV's language, non-forced & text first. */
     fun choose(streams: List<JfStream>, captions: CaptionRequest?): JfStream? {
         captions ?: return null
         val subs = streams.filter { it.type == "Subtitle" }
+        captions.streamId?.let { wanted ->
+            subs.firstOrNull { it.index.toString() == wanted }?.let { return it }
+        }
         val lang = captions.language?.lowercase()
         val inLanguage = subs.filter { lang != null && it.language?.lowercase() == lang }
-        return (inLanguage.ifEmpty { subs }).sortedBy { if (it.isText) 0 else 1 }.firstOrNull()
+        val pool = inLanguage.ifEmpty { subs }
+        return pool.sortedWith(compareBy<JfStream>({ if (it.isForced) 1 else 0 }, { if (it.isText) 0 else 1 }))
+            .firstOrNull()
     }
 
     /**

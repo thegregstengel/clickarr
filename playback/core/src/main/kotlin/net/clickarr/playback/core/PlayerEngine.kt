@@ -36,6 +36,15 @@ interface PlayerEngine {
 
     fun selectAudio(trackId: String?, language: String?): Boolean = true
 
+    /**
+     * Demuxed or sidecar subtitle tracks on the loaded item (direct play). Empty for HLS / nothing loaded.
+     * [selectSubtitle] with a null [trackId] turns subtitles off; returns false when the change needs a retune
+     * (transcode path or an external/unsupported track that must be burned in).
+     */
+    fun subtitleTracks(): List<EngineSubtitleTrack> = emptyList()
+
+    fun selectSubtitle(trackId: String?, language: String?, embeddedIndex: Int? = null): Boolean = true
+
     /** Current playback position within the loaded item, or null if nothing is loaded. */
     fun position(): Duration?
 
@@ -44,6 +53,9 @@ interface PlayerEngine {
 
 /** One audio track the engine can select for direct play. */
 data class EngineAudioTrack(val id: String, val language: String?, val label: String)
+
+/** One subtitle track the engine can select for direct play. */
+data class EngineSubtitleTrack(val id: String, val language: String?, val label: String, val forced: Boolean = false)
 
 sealed interface PlayerEvent {
     /** First video frame rendered for the most recent [PlayerEngine.load]. */

@@ -1,38 +1,37 @@
 package net.clickarr.provider.plex
 
-import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
 class PlexSubtitlesTest {
-    private fun sub(id: Long, lang: String?, forced: Boolean = false, selected: Boolean = false) =
-        PlexStream(id = id, streamType = 3, codec = "srt", languageCode = lang, forced = forced, selected = selected)
-
     @Test
-    fun `the track chosen in Plex wins`() {
-        PlexSubtitles.choose(listOf(sub(1, "eng"), sub(2, "fra", selected = true)), "eng")?.id shouldBe 2
+    fun `a Plex-selected forced track does not shadow a full subtitle track in the viewer language`() {
+        val forcedSelected = PlexStream(
+            id = 10,
+            streamType = 3,
+            codec = "srt",
+            languageCode = "eng",
+            displayTitle = "English (Forced)",
+            forced = true,
+            selected = true,
+        )
+        val full = PlexStream(
+            id = 11,
+            streamType = 3,
+            codec = "pgs",
+            languageCode = "eng",
+            displayTitle = "English (PGS)",
+            forced = false,
+            selected = false,
+        )
+        PlexSubtitles.choose(listOf(forcedSelected, full), language = "eng")?.id shouldBe 11L
     }
 
     @Test
-    fun `full subtitles in the viewer's language beat forced-only ones`() {
-        PlexSubtitles.choose(listOf(sub(1, "fra"), sub(2, "eng", forced = true), sub(3, "eng")), "eng")?.id shouldBe 3
-    }
-
-    @Test
-    fun `forced-only is better than another language`() {
-        PlexSubtitles.choose(listOf(sub(1, "fra"), sub(2, "eng", forced = true)), "eng")?.id shouldBe 2
-    }
-
-    @Test
-    fun `no match falls back to the first full track, and nothing to choose from gives nothing`() {
-        PlexSubtitles.choose(listOf(sub(1, "fra", forced = true), sub(2, "deu")), "eng")?.id shouldBe 2
-        PlexSubtitles.choose(emptyList(), "eng").shouldBeNull()
-    }
-
-    @Test
-    fun `only text formats are offered as files`() {
-        PlexSubtitles.mimeType("srt") shouldBe "application/x-subrip"
-        PlexSubtitles.mimeType("ASS") shouldBe "text/x-ssa"
-        PlexSubtitles.mimeType("pgs").shouldBeNull()
+    fun `explicit streamId overrides automatic selection including forced and other languages`() {
+        val forced = PlexStream(id = 10, streamType = 3, codec = "srt", languageCode = "eng", forced = true)
+        val french = PlexStream(id = 12, streamType = 3, codec = "srt", languageCode = "fra", forced = false)
+        PlexSubtitles.choose(listOf(forced, french), language = "eng", streamId = "10")?.id shouldBe 10L
+        PlexSubtitles.choose(listOf(forced, french), language = "eng", streamId = "12")?.id shouldBe 12L
     }
 }

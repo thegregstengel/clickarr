@@ -56,7 +56,8 @@ fun PlayerScreen(
     val tune by viewModel.tune.collectAsState()
     val overlayVisible by viewModel.overlayVisible.collectAsState()
     val digits by viewModel.digits.collectAsState()
-    val captionsOn by viewModel.captions.collectAsState()
+    val captionsOn by viewModel.captionsActive.collectAsState()
+    val globalCaptions by viewModel.captions.collectAsState()
     val notice by viewModel.notice.collectAsState()
     val promoState by viewModel.promo.collectAsState()
     val sleepState by viewModel.sleep.state.collectAsState()
@@ -101,7 +102,7 @@ fun PlayerScreen(
             sleepInMinutes = viewModel.sleepInMinutes(),
             streamGear = StreamGearBinding(gearFocus) { gearFocused = it },
         )
-        if (streamPanel) StreamOptionsPanel(viewModel.streams, onDismiss = viewModel.streams::close)
+        if (streamPanel) StreamOptionsPanel(viewModel.streams, globalCaptions = globalCaptions, onDismiss = viewModel.streams::close)
         TopLayers(notice, sleepState)
         if (digits.isNotEmpty() && !overlayVisible) DigitBadge(digits)
         miniGuide?.let { MiniGuide(it, now = viewModel.now(), modifier = Modifier.align(Alignment.BottomCenter)) }
