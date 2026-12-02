@@ -33,7 +33,8 @@ fun ChannelEditorScreen(channelId: String?, onDone: () -> Unit, viewModel: Edito
     }
     LaunchedEffect(step) { if (step is EditorStep.Saved || step is EditorStep.Closed) onDone() }
     val editing = (step as? EditorStep.Details)?.draft?.editing != null
-    val atStart = step is EditorStep.ChooseLibrary || step is EditorStep.Failed
+    // Adding or replacing a source reuses Choose library. Back must return to the form, not leave the editor.
+    val atStart = (step is EditorStep.ChooseLibrary || step is EditorStep.Failed) && !viewModel.isEditingSelections()
     val canBack = step !is EditorStep.Loading && step !is EditorStep.Saving &&
         step !is EditorStep.Saved && step !is EditorStep.Closed && !editing
     BackHandler(enabled = canBack) {
@@ -75,6 +76,7 @@ private fun StepContent(step: EditorStep, viewModel: EditorViewModel) {
         ) {
             viewModel.confirmSource(ProgrammingSource.Playlist(it.ref), it.name)
         }
+        is EditorStep.ReviewSources -> ReviewSources(s, viewModel)
         is EditorStep.Details -> EditorDetails(s.draft, viewModel)
         is EditorStep.Saving -> Text(
             if (s.building) "Building the schedule for ${s.name}…" else "Saving ${s.name}…",
@@ -82,10 +84,17 @@ private fun StepContent(step: EditorStep, viewModel: EditorViewModel) {
         )
         is EditorStep.Saved -> Text("Channel ${s.number} saved", style = ClickarrTextStyles.Secondary)
         EditorStep.Closed -> Unit
-        is EditorStep.Failed -> {
-            Text(s.message, style = ClickarrTextStyles.Secondary, color = ClickarrColors.StatusError)
-            Button(onClick = viewModel::startCreate) { Text("Start over") }
-        }
+        is EditorStep.Failed -> FailedStep(s, viewModel)
+    }
+}
+
+@Composable
+private fun FailedStep(s: EditorStep.Failed, viewModel: EditorViewModel) {
+    Text(s.message, style = ClickarrTextStyles.Secondary, color = ClickarrColors.StatusError)
+    if (viewModel.isEditingSelections()) {
+        Button(onClick = viewModel::back) { Text("Back") }
+    } else {
+        Button(onClick = viewModel::startCreate) { Text("Start over") }
     }
 }
 

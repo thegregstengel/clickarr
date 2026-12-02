@@ -96,6 +96,31 @@ class HouseholdReducerTest {
     }
 
     @Test
+    fun `an anchor update without a lineup is kept, and a due pending lineup promotes`() {
+        val s = empty.apply(Command.CreateChannel(channel("a", 10), lineup(ChannelId("a"))))
+        val restarted = now + 45.minutes
+        val withAnchor = s.channels.single().copy(anchor = restarted)
+        val afterAnchor = s.apply(Command.UpdateChannel(withAnchor, lineup = null))
+        afterAnchor.channels.single().anchor shouldBe restarted
+        afterAnchor.channels.single().lineup.value shouldBe "l-a"
+        afterAnchor.lineups.map { it.id.value } shouldContainExactly listOf("l-a")
+
+        val pending = lineup(ChannelId("a"), "l-a-next")
+        val holding = afterAnchor.channels.single().copy(pendingLineup = pending.id, pendingAt = now + 30.minutes)
+        val held = afterAnchor.apply(Command.UpdateChannel(holding, pending))
+        held.channels.single().anchor shouldBe restarted
+        held.channels.single().pendingLineup?.value shouldBe "l-a-next"
+
+        val due = held.channels.single().copy(pendingAt = now)
+        val promoted = held.apply(Command.UpdateChannel(due, lineup = null))
+        promoted.channels.single().lineup.value shouldBe "l-a-next"
+        promoted.channels.single().anchor shouldBe now
+        promoted.channels.single().pendingLineup shouldBe null
+        promoted.channels.single().pendingAt shouldBe null
+        promoted.lineups.map { it.id.value } shouldContainExactly listOf("l-a-next")
+    }
+
+    @Test
     fun `the coordinator cannot be removed and unknown devices are not found`() {
         reducer.apply(empty, Command.RemoveDevice(coordinator), now).shouldBeInstanceOf<Outcome.Failure>()
         reducer.apply(empty, Command.RemoveDevice(DeviceId("ghost")), now)

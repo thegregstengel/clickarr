@@ -70,6 +70,17 @@ sealed interface EditorStep {
         val selected: MediaRef? = null,
     ) : EditorStep
     data class Details(val draft: EditorDraft) : EditorStep
+    /**
+     * Sources combined into one channel. Opened from Edit Selections when the channel is already a
+     * union, from Review sources on create, and after Add source. Done returns to [Details].
+     * Back returns to [Details], except when Back on create Details opened this list: that next
+     * Back returns to the library list.
+     */
+    data class ReviewSources(
+        val draft: EditorDraft,
+        val items: List<SourceItem>,
+        val problem: String? = null,
+    ) : EditorStep
     data class Saving(val name: String, val building: Boolean = true) : EditorStep
     data class Saved(val name: String, val number: Int) : EditorStep
     data class Failed(val message: String) : EditorStep
@@ -92,7 +103,25 @@ data class EditorDraft(
     val problem: String? = null,
 )
 
-enum class EditAction { REFRESH_LINEUP, DELETE }
+/** One programming source as a row in the combined-channel list. */
+data class SourceItem(
+    val source: ProgrammingSource,
+    val label: String,
+    val detail: String?,
+)
+
+/** Buttons and row actions on [EditorStep.ReviewSources]. One entry point keeps the ViewModel small. */
+sealed interface SourcesUiAction {
+    data object AddSource : SourcesUiAction
+    data class EditSource(val index: Int) : SourcesUiAction
+    data class RemoveSource(val index: Int) : SourcesUiAction
+    data object Done : SourcesUiAction
+
+    /** Create Details: open the source list for a combined channel. */
+    data object OpenReview : SourcesUiAction
+}
+
+enum class EditAction { REFRESH_LINEUP, DELETE, RESTART_EPISODE_ONE }
 
 fun modesFor(): List<ChannelMode> = listOf(
     ChannelMode.LIBRARY,
