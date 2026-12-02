@@ -1,0 +1,59 @@
+{
+  "MediaContainer": {
+    "size": 8,
+    "Metadata": [
+      {
+        "ratingKey": "104",
+        "type": "movie",
+        "title": "The Goonies",
+        "year": 1985,
+        "duration": 6840000
+      },
+      {
+        "ratingKey": "9001",
+        "type": "album",
+        "title": "Soundtrack"
+      },
+      {
+        "ratingKey": "5010",
+        "type": "season",
+        "title": "Season 1",
+        "parentRatingKey": "201"
+      },
+      {
+        "ratingKey": "2201",
+        "type": "episode",
+        "title": "Pilot",
+        "index": 1,
+        "parentIndex": 1,
+        "parentRatingKey": "2200",
+        "grandparentRatingKey": "202",
+        "grandparentTitle": "Parks and Recreation",
+        "year": 2009,
+        "duration": 1330000
+      },
+      {
+        "ratingKey": "9002",
+        "type": "photo",
+        "title": "Still"
+      },
+      {
+        "ratingKey": "201",
+        "type": "show",
+        "title": "The Office (US)"
+      },
+      {
+        "ratingKey": "9003",
+        "type": "artist",
+        "title": "Composer"
+      },
+      {
+        "ratingKey": "104",
+        "type": "movie",
+        "title": "The Goonies",
+        "year": 1985,
+        "duration": 6840000
+      }
+    ]
+  }
+}

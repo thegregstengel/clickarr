@@ -42,7 +42,11 @@ class ChannelSuggester @Inject constructor(private val registry: ProviderRegistr
             is Outcome.Success -> r.value
             is Outcome.Failure -> return r
         }
-        val scan = scan(provider, libraries)
+        val recentCount = when (val recent = provider.resolve(ProgrammingSource.RecentlyAdded(provider.id))) {
+            is Outcome.Success -> recent.value.count { it.runtime.isPositive() }
+            is Outcome.Failure -> 0
+        }
+        val scan = scan(provider, libraries).copy(providerId = provider.id, recentlyAddedCount = recentCount)
         val existing = channels.all().map { it.name.lowercase() }.toSet()
         return Outcome.Success(SuggestionRules.plan(scan, existing))
     }

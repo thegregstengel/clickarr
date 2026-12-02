@@ -95,15 +95,19 @@ internal object EditorSourcesOps {
     }
 
     private fun labeled(source: ProgrammingSource, names: SourceNames): Pair<String, String?> = when (source) {
-        is ProgrammingSource.Library -> (names.libraries[source.library] ?: "Library") to filterDetail(source.filter)
+        is ProgrammingSource.Library -> {
+            (names.libraries[source.library] ?: "Library") to filterDetail(source.filter, names.collections)
+        }
         is ProgrammingSource.Collection -> (names.collections[source.ref] ?: "Collection") to null
         is ProgrammingSource.Playlist -> (names.playlists[source.ref] ?: "Playlist") to null
         is ProgrammingSource.Shows -> countPhrase(source.shows.size, "show", "shows") to null
         is ProgrammingSource.Explicit -> countPhrase(source.items.size, "title", "titles") to null
         is ProgrammingSource.Union -> "Combined channel" to countPhrase(flatten(source).size, "source", "sources")
+        is ProgrammingSource.RecentlyAdded -> "Recently Added" to recentDetail(source, names)
     }
 
-    private fun filterDetail(filter: MediaFilter): String? {
+    /** Review-sources detail for a library filter. [names] resolves excluded collections when the editor loaded them. */
+    internal fun filterDetail(filter: MediaFilter, names: Map<MediaRef, String> = emptyMap()): String? {
         val parts = buildList {
             addAll(filter.networks.sorted())
             addAll(filter.studios.sorted())
@@ -112,16 +116,35 @@ internal object EditorSourcesOps {
             yearSpan(filter.yearFrom, filter.yearTo)?.let(::add)
             addAll(filter.genres.sorted())
             addAll(filter.contentRatings.sorted())
+            exclusionDetail(filter.excludeCollections, names)?.let(::add)
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }
 
-    private fun yearSpan(from: Int?, to: Int?): String? = when {
+    internal fun yearSpan(from: Int?, to: Int?): String? = when {
         from != null && to != null && from == to -> from.toString()
         from != null && to != null -> "$from-$to"
         from != null -> "From $from"
         to != null -> "Through $to"
         else -> null
+    }
+
+    private fun recentDetail(source: ProgrammingSource.RecentlyAdded, names: SourceNames): String {
+        val latest = "Latest ${source.limit} titles"
+        val library = source.library?.let { names.libraries[it] } ?: return latest
+        return "$latest from $library"
+    }
+
+    private fun exclusionDetail(refs: Set<MediaRef>, names: Map<MediaRef, String>): String? {
+        if (refs.isEmpty()) return null
+        val resolved = refs.map { names[it] }
+        if (resolved.any { it == null }) return exclusionCount(refs.size)
+        return resolved.filterNotNull().sorted().joinToString(", ")
+    }
+
+    private fun exclusionCount(count: Int): String {
+        val noun = if (count == 1) "collection" else "collections"
+        return "Excl. $count $noun"
     }
 
     private fun countPhrase(count: Int, singular: String, plural: String): String =

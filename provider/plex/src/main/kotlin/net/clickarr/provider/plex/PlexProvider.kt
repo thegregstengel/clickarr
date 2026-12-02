@@ -36,6 +36,7 @@ import net.clickarr.provider.api.PlaybackState
 import net.clickarr.provider.api.Subtitle
 import net.clickarr.provider.api.VideoOption
 import net.clickarr.provider.api.allPages
+import net.clickarr.provider.api.applyExclusionCollections
 import net.clickarr.provider.api.collectAll
 import net.clickarr.provider.api.matches
 import net.clickarr.provider.api.mimeFor
@@ -108,6 +109,7 @@ class PlexProvider(
         is ProgrammingSource.Playlist -> playablesFrom(url("/playlists/${source.ref.id.value}/items"))
         is ProgrammingSource.Explicit -> items(source.items).map { list -> list.filterIsInstance<Playable>() }
         is ProgrammingSource.Union -> collectAll(source.sources) { resolve(it) }.map { it.distinctBy { p -> p.ref } }
+        is ProgrammingSource.RecentlyAdded -> resolveRecentlyAdded(http, map, base, source)
     }
 
     private suspend fun resolveLibrary(source: ProgrammingSource.Library): Outcome<List<Playable>> {
@@ -117,10 +119,12 @@ class PlexProvider(
         }
         return kind.flatMap { k ->
             when (k) {
-                LibraryKind.MOVIES -> allPages { movies(source.library, it) }.map { all -> all.filter { source.filter.matches(it) } }
+                LibraryKind.MOVIES -> allPages { movies(source.library, it) }
+                    .map { all -> all.filter { source.filter.matches(it) } }
+                    .flatMap { filtered -> applyExclusionCollections(filtered, source.filter.excludeCollections) }
                 LibraryKind.SHOWS -> allPages { shows(source.library, it) }.flatMap { all ->
                     collectAll(all.filter { source.filter.matches(it) }.map { it.ref }) { episodes(it) }
-                }
+                }.flatMap { episodes -> applyExclusionCollections(episodes, source.filter.excludeCollections) }
                 LibraryKind.OTHER -> Outcome.Success(emptyList())
             }
         }

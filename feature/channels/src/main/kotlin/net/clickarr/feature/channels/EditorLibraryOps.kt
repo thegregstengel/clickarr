@@ -11,6 +11,15 @@ sealed interface LibraryUiAction {
     data object OpenGenres : LibraryUiAction
     data object OpenDecades : LibraryUiAction
     data object OpenRatings : LibraryUiAction
+    data object OpenYears : LibraryUiAction
+    data class SetYearFrom(val year: Int?) : LibraryUiAction
+    data class SetYearTo(val year: Int?) : LibraryUiAction
+    data object OpenExcludeCollections : LibraryUiAction
+    data class ToggleExcludeCollection(val ref: MediaRef) : LibraryUiAction
+    /** Add every title that matches the current filter to the selection. */
+    data object SelectAllVisible : LibraryUiAction
+    /** Clear selected titles. Does not clear the filter. */
+    data object ClearSelection : LibraryUiAction
     data object ClearFilters : LibraryUiAction
     data object ApplyFilters : LibraryUiAction
     data class ToggleTitle(val ref: MediaRef) : LibraryUiAction
@@ -36,6 +45,7 @@ internal object EditorLibraryOps {
         is LibraryUiAction.ToggleDecade -> toggleDraftDecade(s, action.decade)
         is LibraryUiAction.ToggleRating -> toggleDraftRating(s, action.rating)
         LibraryUiAction.Confirm -> s
+        else -> EditorLibraryFilters.apply(s, action)
     }
 
     fun closePane(s: EditorStep.PickLibrary): EditorStep.PickLibrary =
@@ -72,13 +82,17 @@ internal object EditorLibraryOps {
             addAll(s.filter.networks)
             addAll(s.filter.studios)
             addAll(s.filter.decadeSet().sorted().map { "${it}s" })
+            EditorSourcesOps.yearSpan(s.filter.yearFrom, s.filter.yearTo)?.let(::add)
             addAll(s.filter.genres)
             addAll(s.filter.contentRatings)
         }
-        return ProgrammingSource.Library(s.library.ref, s.filter) to parts.joinToString(" ")
+        val name = parts.joinToString(" ").ifBlank { s.library.name }
+        return ProgrammingSource.Library(s.library.ref, s.filter) to name
     }
 
-    fun hasFilter(filter: MediaFilter): Boolean =
+    fun hasFilter(filter: MediaFilter): Boolean = catalogFilter(filter) || EditorLibraryFilters.hasRangeOrExclusion(filter)
+
+    private fun catalogFilter(filter: MediaFilter): Boolean =
         filter.genres.isNotEmpty() ||
             filter.decadeSet().isNotEmpty() ||
             filter.contentRatings.isNotEmpty() ||
@@ -90,7 +104,10 @@ internal object EditorLibraryOps {
         s.titles.filter { it.ref in s.selected && titleMatches(it, s.filter) }
 
     /** Title rows use the same filter rules as a library [MediaFilter]. */
-    fun titleMatches(title: LibraryTitle, filter: MediaFilter): Boolean {
+    fun titleMatches(title: LibraryTitle, filter: MediaFilter): Boolean =
+        catalogMatches(title, filter) && EditorLibraryFilters.yearMatches(title, filter)
+
+    private fun catalogMatches(title: LibraryTitle, filter: MediaFilter): Boolean {
         val genresOk = filter.genres.isEmpty() ||
             title.genres.any { g -> filter.genres.any { it.equals(g, ignoreCase = true) } }
         val decades = filter.decadeSet()
@@ -107,7 +124,7 @@ internal object EditorLibraryOps {
         return value.isNotEmpty() && wanted.any { it.trim().equals(value, ignoreCase = true) }
     }
 
-    private fun openPane(s: EditorStep.PickLibrary, pane: LibraryPane): EditorStep.PickLibrary =
+    internal fun openPane(s: EditorStep.PickLibrary, pane: LibraryPane): EditorStep.PickLibrary =
         if (s.pane != LibraryPane.MAIN) s else s.copy(pane = pane, draftFilter = s.filter)
 
     private fun clearFilters(s: EditorStep.PickLibrary): EditorStep.PickLibrary =
@@ -142,7 +159,9 @@ internal object EditorLibraryOps {
         return s.copy(draftFilter = draft.copy(contentRatings = next))
     }
 
-    private fun applyPane(s: EditorStep.PickLibrary): EditorStep.PickLibrary =
-        if (s.pane == LibraryPane.MAIN) s
-        else s.copy(filter = s.draftFilter ?: s.filter, pane = LibraryPane.MAIN, draftFilter = null)
+    private fun applyPane(s: EditorStep.PickLibrary): EditorStep.PickLibrary {
+        if (s.pane == LibraryPane.MAIN) return s
+        if (s.pane == LibraryPane.YEARS && EditorLibraryFilters.yearsInverted(s.draftFilter)) return s
+        return s.copy(filter = s.draftFilter ?: s.filter, pane = LibraryPane.MAIN, draftFilter = null)
+    }
 }

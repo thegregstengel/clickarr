@@ -1,0 +1,27 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "Metadata": [
+      {
+        "ratingKey": "2011",
+        "type": "episode",
+        "title": "Pilot",
+        "index": 1,
+        "parentIndex": 1,
+        "grandparentRatingKey": "201",
+        "grandparentTitle": "The Office (US)",
+        "duration": 1382000
+      },
+      {
+        "ratingKey": "2012",
+        "type": "episode",
+        "title": "Diversity Day",
+        "index": 2,
+        "parentIndex": 1,
+        "grandparentRatingKey": "201",
+        "grandparentTitle": "The Office (US)",
+        "duration": 1321000
+      }
+    ]
+  }
+}

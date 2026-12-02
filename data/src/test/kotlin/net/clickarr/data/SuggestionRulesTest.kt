@@ -258,4 +258,52 @@ class SuggestionRulesTest {
         )
         merged.reason shouldBe "Combined collection: 1 items across 2 libraries"
     }
+
+    @Test
+    fun `recently added is suggested once enough new playables exist, and skipped otherwise`() {
+        val normal = scan(movies = ballast()).copy(providerId = provider, recentlyAddedCount = 5)
+        val hit = SuggestionRules.plan(normal).first { it.name == "Recently Added" }
+        hit.source shouldBe ProgrammingSource.RecentlyAdded(provider)
+        hit.order shouldBe OrderingMode.SEQUENTIAL
+        hit.runs.shouldBeNull()
+        hit.slotRounding.shouldBeNull()
+        hit.icon shouldBe ChannelIcon.Glyph("sparkles")
+        hit.reason shouldBe "Newest movies and episodes, in the order they were added"
+
+        SuggestionRules.plan(normal.copy(recentlyAddedCount = 4)).map { it.name } shouldNotContain "Recently Added"
+
+        val small = scan(movies = listOf(movie("Only", "Drama"))).copy(providerId = provider, recentlyAddedCount = 2)
+        SuggestionRules.plan(small).map { it.name } shouldContain "Recently Added"
+        SuggestionRules.plan(small.copy(recentlyAddedCount = 1)).map { it.name } shouldNotContain "Recently Added"
+
+        val noServer = scan(movies = ballast()).copy(recentlyAddedCount = 20)
+        SuggestionRules.plan(noServer).map { it.name } shouldNotContain "Recently Added"
+    }
+
+    @Test
+    fun `an existing Recently Added channel is left out whatever the case`() {
+        val plan = SuggestionRules.plan(
+            scan(movies = ballast()).copy(providerId = provider, recentlyAddedCount = 8),
+            existing = setOf("recently added"),
+        )
+        plan.map { it.name } shouldNotContain "Recently Added"
+    }
+
+    @Test
+    fun `recently added stays in the list when the library would otherwise fill the cap`() {
+        val shows = (1..5).map { show("Long Show $it", 100 + it, "Comedy", year = 1990, network = "NBC") } +
+            (1..5).map { show("SciFi Show $it", 10, "Sci-Fi", year = 2000, network = "HBO") } +
+            (1..5).map { show("Crime Show $it", 10, "Crime", year = 2010, network = "FX") } +
+            (1..5).map { show("Toon Show $it", 10, "Animation", year = 2010, network = "Cartoon Network") }
+        val movies = (1..15).map { movie("Comedy $it", "Comedy", year = 1985, studio = "A24") } +
+            (1..15).map { movie("Action $it", "Action", year = 1995, studio = "Universal Pictures") } +
+            (1..15).map { movie("Horror $it", "Horror", year = 2005, studio = "Blumhouse") }
+        val collections = (1..4).map { films to Collection(ref("c-$it"), "Collection $it", itemCount = 4) }
+        val playlists = (1..2).map { Playlist(ref("p-$it"), "Playlist $it", itemCount = 5) }
+        val plan = SuggestionRules.plan(
+            scan(shows, movies, collections, playlists).copy(providerId = provider, recentlyAddedCount = 5),
+        )
+        plan.map { it.name } shouldContain "Recently Added"
+        plan.size shouldBe ChannelSuggester.MAX
+    }
 }

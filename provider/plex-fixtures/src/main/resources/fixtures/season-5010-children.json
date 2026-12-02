@@ -1,0 +1,46 @@
+{
+  "MediaContainer": {
+    "size": 3,
+    "Metadata": [
+      {
+        "ratingKey": "5012",
+        "type": "episode",
+        "title": "Earlier Season",
+        "index": 9,
+        "parentIndex": 1,
+        "parentRatingKey": "5010",
+        "grandparentRatingKey": "201",
+        "grandparentTitle": "The Office (US)",
+        "year": 2005,
+        "addedAt": 2000,
+        "duration": 1200000
+      },
+      {
+        "ratingKey": "5013",
+        "type": "episode",
+        "title": "Later Season",
+        "index": 1,
+        "parentIndex": 2,
+        "parentRatingKey": "5010",
+        "grandparentRatingKey": "201",
+        "grandparentTitle": "The Office (US)",
+        "year": 2005,
+        "addedAt": 2000,
+        "duration": 1200000
+      },
+      {
+        "ratingKey": "5011",
+        "type": "episode",
+        "title": "Newest",
+        "index": 1,
+        "parentIndex": 1,
+        "parentRatingKey": "5010",
+        "grandparentRatingKey": "201",
+        "grandparentTitle": "The Office (US)",
+        "year": 2005,
+        "addedAt": 3000,
+        "duration": 1200000
+      }
+    ]
+  }
+}

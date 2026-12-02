@@ -5,6 +5,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.test.runTest
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Outcome
+import net.clickarr.core.model.LibraryKind
 import net.clickarr.core.model.MediaFilter
 import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.provider.api.DeviceProfile
@@ -39,6 +40,33 @@ class FakeMediaProviderContractTest : MediaProviderContractTest() {
         val sciFiEighties = MediaFilter(genres = setOf("Sci-Fi"), decadeStart = 1980)
         val eightiesComedy = p.resolve(ProgrammingSource.Library(movieLib, sciFiEighties)).value()
         eightiesComedy.map { it.ref.id.value } shouldBe listOf("mv-bttf")
+    }
+
+    @Test
+    fun `recently added is the newest playables and a library can leave a collection out`() = runTest {
+        val p = FakeMediaProvider()
+        val newest = p.resolve(ProgrammingSource.RecentlyAdded(p.id, limit = 3)).value()
+        newest.map { it.ref.id.value } shouldBe listOf("ep-6", "ep-5", "ep-4")
+
+        val movieLib = p.libraries().value().first { it.kind == LibraryKind.MOVIES }.ref
+        val lotr = p.library.collections.keys.first { it.name == "The Lord of the Rings" }.ref
+        val kept = p.resolve(
+            ProgrammingSource.Library(movieLib, MediaFilter(excludeCollections = setOf(lotr))),
+        ).value()
+        kept.map { it.ref.id.value }.sorted() shouldBe listOf("mv-bttf", "mv-goonies")
+    }
+
+    @Test
+    fun `a show library filter matches the show before expanding its episodes`() = runTest {
+        val p = FakeMediaProvider()
+        val showLib = p.libraries().value().first { it.kind == LibraryKind.SHOWS }.ref
+        val allEpisodes = listOf("ep-1", "ep-2", "ep-3", "ep-4", "ep-5", "ep-6")
+        val officeEpisodes = listOf("ep-1", "ep-2", "ep-3", "ep-4")
+        suspend fun ids(filter: MediaFilter) =
+            p.resolve(ProgrammingSource.Library(showLib, filter)).value().map { it.ref.id.value }
+        ids(MediaFilter(networks = setOf("NBC"))) shouldBe allEpisodes
+        ids(MediaFilter(studios = setOf("NBC"))) shouldBe allEpisodes
+        ids(MediaFilter(contentRatings = setOf("TV-14"))) shouldBe officeEpisodes
     }
 
     @Test

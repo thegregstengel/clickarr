@@ -66,6 +66,8 @@ internal data class PlexMetadata(
     val childCount: Int? = null,
     val contentRating: String? = null,
     val originallyAvailableAt: String? = null,
+    /** Unix time in seconds when the item was added, used to order a season's new episodes. */
+    val addedAt: Long? = null,
     val playlistType: String? = null,
     @SerialName("Genre") val genres: List<PlexTag> = emptyList(),
     @SerialName("Label") val labels: List<PlexTag> = emptyList(),
