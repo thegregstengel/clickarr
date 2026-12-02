@@ -90,16 +90,57 @@ object SuggestionRules {
 
     fun collections(scan: LibraryScan, t: Thresholds): List<Suggestion> =
         scan.collections
-            .filter { (_, c) -> (c.itemCount ?: Int.MAX_VALUE) >= t.collectionItems }
-            .sortedByDescending { (_, c) -> c.itemCount ?: 0 }
-            .map { (lib, c) ->
-                val unit = if (lib.kind == LibraryKind.MOVIES) "movies" else "shows"
-                val count = c.itemCount?.let { "$it $unit, " } ?: ""
-                Suggestion(
-                    c.name, ProgrammingSource.Collection(c.ref), glyph(if (unit == "movies") "film" else "tv"),
-                    OrderingMode.SEQUENTIAL, null, "Your collection: ${count}in order",
-                )
+            .groupBy { (_, c) -> c.name.trim().lowercase() }
+            .values
+            .mapNotNull { group ->
+                if (group.size == 1) singleCollection(group.first(), t) else mergedCollection(group, t)
             }
+            .sortedByDescending { it.first }
+            .map { it.second }
+
+    /** One collection, unchanged: a movie library reads as films, anything else as shows. */
+    private fun singleCollection(entry: Pair<Library, Collection>, t: Thresholds): Pair<Int, Suggestion>? {
+        val (lib, c) = entry
+        if ((c.itemCount ?: Int.MAX_VALUE) < t.collectionItems) return null
+        val unit = if (lib.kind == LibraryKind.MOVIES) "movies" else "shows"
+        val count = c.itemCount?.let { "$it $unit, " } ?: ""
+        val suggestion = Suggestion(
+            c.name, ProgrammingSource.Collection(c.ref), glyph(if (unit == "movies") "film" else "tv"),
+            OrderingMode.SEQUENTIAL, null, "Your collection: ${count}in order",
+        )
+        return (c.itemCount ?: 0) to suggestion
+    }
+
+    /**
+     * The same trimmed name on more than one collection becomes one union, so Suggest offers it once.
+     * An unknown count qualifies the group, the same way a single collection with an unknown count does,
+     * so a smaller namesake cannot drop it. Known counts still make the displayed total. When every
+     * count is missing, the group sorts as empty.
+     */
+    private fun mergedCollection(group: List<Pair<Library, Collection>>, t: Thresholds): Pair<Int, Suggestion>? {
+        val counts = group.map { it.second.itemCount }
+        val known = counts.filterNotNull()
+        val total = known.sum()
+        val qualifyingSize = if (counts.any { it == null }) Int.MAX_VALUE else total
+        if (qualifyingSize < t.collectionItems) return null
+        val names = group.map { it.second.name }
+        val label = names.groupingBy { it }.eachCount().maxBy { it.value }.key.trim()
+        val reason = if (known.isEmpty()) {
+            "Combined collection across ${group.size} libraries"
+        } else {
+            "Combined collection: $total items across ${group.size} libraries"
+        }
+        val iconName = when {
+            group.all { it.first.kind == LibraryKind.MOVIES } -> "film"
+            group.all { it.first.kind == LibraryKind.SHOWS } -> "tv"
+            else -> "clapperboard"
+        }
+        val suggestion = Suggestion(
+            label, ProgrammingSource.Union(group.map { ProgrammingSource.Collection(it.second.ref) }),
+            glyph(iconName), OrderingMode.SEQUENTIAL, null, reason,
+        )
+        return (if (known.isEmpty()) 0 else total) to suggestion
+    }
 
     /** Genre themes with enough titles, strongest first across every library. */
     fun themes(scan: LibraryScan, t: Thresholds): List<Suggestion> {

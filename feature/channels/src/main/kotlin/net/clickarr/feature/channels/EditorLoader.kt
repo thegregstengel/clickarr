@@ -3,6 +3,7 @@ package net.clickarr.feature.channels
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.common.titleSortKey
+import net.clickarr.core.model.Collection
 import net.clickarr.core.model.Library
 import net.clickarr.core.model.LibraryKind
 import net.clickarr.core.model.MediaFilter
@@ -92,6 +93,16 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
             ChannelMode.COLLECTION -> collections(lib, (source as ProgrammingSource.Collection).ref)
             ChannelMode.PLAYLIST -> playlists(lib, (source as ProgrammingSource.Playlist).ref)
         }
+    }
+
+    /**
+     * One row per leaf source. Library, collection, and playlist titles come from the server.
+     * A missing server or a removed item becomes "Library", "Collection", or "Playlist".
+     */
+    suspend fun summarizeSources(source: ProgrammingSource): List<SourceItem> {
+        val leaves = EditorSourcesOps.flatten(source)
+        val names = resolveNames(leaves)
+        return leaves.map { EditorSourcesOps.describe(it, names) }
     }
 
     /** Every page of movies or shows, so Library is not stuck on the first container page. */
@@ -219,6 +230,51 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
 
     private fun ratingRank(rating: String): Int =
         KNOWN_RATINGS.indexOfFirst { it.equals(rating, ignoreCase = true) }.takeIf { it >= 0 } ?: Int.MAX_VALUE
+
+    private suspend fun resolveNames(leaves: List<ProgrammingSource>): SourceNames {
+        val p = provider() ?: return SourceNames()
+        val needLibraries = leaves.any { it is ProgrammingSource.Library || it is ProgrammingSource.Collection }
+        val libraries = if (!needLibraries) {
+            emptyMap()
+        } else {
+            when (val r = p.libraries()) {
+                is Outcome.Success -> r.value.associate { it.ref to it.name }
+                is Outcome.Failure -> emptyMap()
+            }
+        }
+        val playlists = if (leaves.none { it is ProgrammingSource.Playlist }) {
+            emptyMap()
+        } else {
+            when (val r = p.playlists()) {
+                is Outcome.Success -> r.value.associate { it.ref to it.name }
+                is Outcome.Failure -> emptyMap()
+            }
+        }
+        return SourceNames(libraries, collectionNames(p, leaves, libraries.keys), playlists)
+    }
+
+    private suspend fun collectionNames(
+        p: MediaProvider,
+        leaves: List<ProgrammingSource>,
+        libraryRefs: Set<MediaRef>,
+    ): Map<MediaRef, String> {
+        val wanted = leaves.filterIsInstance<ProgrammingSource.Collection>().map { it.ref }.toSet()
+        if (wanted.isEmpty() || libraryRefs.isEmpty()) return emptyMap()
+        val found = linkedMapOf<MediaRef, String>()
+        fun keep(items: List<Collection>) {
+            for (item in items) {
+                if (item.ref in wanted) found[item.ref] = item.name
+            }
+        }
+        for (ref in libraryRefs) {
+            if (wanted.all { it in found }) break
+            when (val r = p.collections(ref)) {
+                is Outcome.Success -> keep(r.value)
+                is Outcome.Failure -> Unit
+            }
+        }
+        return found
+    }
 
     companion object {
         private val KNOWN_RATINGS = listOf(

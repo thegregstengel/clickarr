@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,25 +84,31 @@ private fun HolidayList(channels: Map<Holiday, Channel>, today: LocalDate, onOpe
     }
 }
 
+/** Taller than a 1080p screen at large UI scale once Playlists and TV shows are in the list. */
 @Composable
 private fun ChooseMode(holiday: Holiday, existing: Channel?, vm: HolidaysViewModel) {
-    Text("${holiday.label}: what plays on it?", style = ClickarrTextStyles.RowTitle)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        HolidaysViewModel.Mode.entries.forEach { mode ->
-            ListItem(
-                selected = false,
-                onClick = { vm.choose(holiday, mode) },
-                headlineContent = { Text(mode.label, style = ClickarrTextStyles.RowTitle) },
-                supportingContent = { Text(mode.hint, style = ClickarrTextStyles.Caption, color = ClickarrColors.TextSecondary) },
-                modifier = Modifier.width(LIST_WIDTH),
-            )
+    Column(
+        Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("${holiday.label}: what plays on it?", style = ClickarrTextStyles.RowTitle)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            HolidaysViewModel.Mode.entries.forEach { mode ->
+                ListItem(
+                    selected = false,
+                    onClick = { vm.choose(holiday, mode) },
+                    headlineContent = { Text(mode.label, style = ClickarrTextStyles.RowTitle) },
+                    supportingContent = { Text(mode.hint, style = ClickarrTextStyles.Caption, color = ClickarrColors.TextSecondary) },
+                    modifier = Modifier.width(LIST_WIDTH),
+                )
+            }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (existing != null) Button(onClick = { vm.turnOff(holiday) }) { Text("Turn off") }
+            Button(onClick = vm::back) { Text("Back") }
+        }
+        if (existing != null) Hint("Choosing again replaces what plays on channel ${existing.number}; its number stays.")
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (existing != null) Button(onClick = { vm.turnOff(holiday) }) { Text("Turn off") }
-        Button(onClick = vm::back) { Text("Back") }
-    }
-    if (existing != null) Hint("Choosing again replaces what plays on channel ${existing.number}; its number stays.")
 }
 
 /** The list on the left; the number, the count, and Create on the right, so they are always one press away. */

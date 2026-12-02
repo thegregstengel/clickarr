@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import net.clickarr.core.common.Clock
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelId
@@ -21,15 +22,20 @@ import net.clickarr.data.ChannelRepository
 import net.clickarr.data.ProviderRegistry
 
 /**
- * Custom channel wizard: pick a library, then a mode, then the content, then name/number/order.
- * With [load] it edits an existing channel instead: same details form, plus refresh, edit
- * selections, and delete. Edit Selections reuses the create-time picker and only updates the
- * in-editor draft until Save Changes.
+ * Custom channel wizard: pick a library, then a mode, then the content, then name, number, and order.
+ * Add source is optional and combines what you picked into one channel. A single source never stops
+ * on an extra screen. On create, Back from a combined channel opens the source list instead of the
+ * last single-source picker. Review sources opens that same list. With [load], the same form edits
+ * an existing channel: refresh, edit selections, add a source, restart a sequential channel from the
+ * first item, and delete.
+ * Edit Selections opens the source list for a combined channel, or the create-time picker for one source.
+ * Apply updates the open draft. Save Changes writes it.
  */
 @HiltViewModel
 class EditorViewModel @Inject constructor(
     private val repository: ChannelRepository,
     private val registry: ProviderRegistry,
+    private val clock: Clock,
 ) : ViewModel() {
     private val loader = EditorLoader { registry.primary }
     private val _step = MutableStateFlow<EditorStep>(EditorStep.Loading)
@@ -44,12 +50,25 @@ class EditorViewModel @Inject constructor(
     private var library: Library? = null
 
     /**
-     * When non-null, the Library / Collections / Playlists picker was opened from Edit Selections.
-     * Apply writes into this draft and returns to Details; Cancel / Back restores it unchanged.
+     * When non-null, a picker is open on top of this draft. [sourceTarget] says whether Apply
+     * replaces the whole source, appends one, or replaces the leaf at [editIndex].
+     * Cancel and Back put the draft back. They do not leave the editor.
      */
     private var selectionsDraft: EditorDraft? = null
+    private var sourceTarget: SourceTarget = SourceTarget.REPLACE_ALL
+    private var editIndex: Int = 0
 
-    /** True while the create-time picker is open from Edit Selections (Apply, not Create). */
+    /** True when canceling the picker should reopen the combined-source list instead of Details. */
+    private var returnToReview: Boolean = false
+
+    /**
+     * True when this visit to the source list was opened by Back from create Details.
+     * The next Back leaves the combination and returns to the library list.
+     */
+    private var reviewFromDetailsBack: Boolean = false
+    private val pickerReturn = PickerReturn()
+
+    /** True while a picker is open from Edit Selections, Add source, or a row on the source list. */
     fun isEditingSelections(): Boolean = selectionsDraft != null
 
     /** The channel already holding [number] that [editing] could not share it with, or null when it is free. */
@@ -59,6 +78,10 @@ class EditorViewModel @Inject constructor(
 
     fun startCreate() {
         selectionsDraft = null
+        returnToReview = false
+        reviewFromDetailsBack = false
+        sourceTarget = SourceTarget.REPLACE_ALL
+        editIndex = 0
         library = null
         mode = ChannelMode.LIBRARY
         goLibraries()
@@ -77,13 +100,21 @@ class EditorViewModel @Inject constructor(
 
     fun back() {
         when (val s = _step.value) {
+            is EditorStep.ChooseLibrary -> if (selectionsDraft != null) pickerReturn.restore()
             is EditorStep.ChooseMode -> goLibraries()
+            is EditorStep.ReviewSources -> {
+                val leaveWizard = reviewFromDetailsBack && s.draft.editing == null
+                selectionsDraft = null
+                returnToReview = false
+                reviewFromDetailsBack = false
+                if (leaveWizard) goLibraries() else _step.value = EditorStep.Details(s.draft)
+            }
             is EditorStep.PickLibrary,
             is EditorStep.PickCollection,
             is EditorStep.PickPlaylist,
             is EditorStep.Details,
             -> navigateBack(s)
-            is EditorStep.Failed -> startCreate()
+            is EditorStep.Failed -> if (selectionsDraft != null) pickerReturn.restore() else startCreate()
             else -> Unit
         }
     }
@@ -107,6 +138,10 @@ class EditorViewModel @Inject constructor(
     /** Open the details form for an existing channel. */
     fun load(id: ChannelId) {
         selectionsDraft = null
+        returnToReview = false
+        reviewFromDetailsBack = false
+        sourceTarget = SourceTarget.REPLACE_ALL
+        editIndex = 0
         _step.value = EditorStep.Loading
         viewModelScope.launch {
             val c = repository.byId(id) ?: run {
@@ -120,45 +155,113 @@ class EditorViewModel @Inject constructor(
     }
 
     /**
-     * Reopens the create-time picker for this channel's source mode, with current filters and
-     * titles (or collection/playlist) pre-checked. Holiday channels have no Edit Selections.
+     * Reopens content editing for this channel. A combined channel opens the source list.
+     * One source reopens the create-time picker, with filters and titles pre-checked.
+     * Holiday channels have no Edit Selections.
      */
     fun editSelections() {
-        val details = _step.value as? EditorStep.Details ?: return
-        val draft = details.draft
-        if (draft.editing?.holiday != null) return
-        selectionsDraft = draft
-        mode = modeFor(draft.source) ?: run {
-            selectionsDraft = null
-            updateDraft { it.copy(problem = "This channel's content cannot be edited here") }
-            return
-        }
-        _step.value = EditorStep.Loading
-        viewModelScope.launch {
-            when (val r = loader.pickerForEdit(draft.source)) {
-                is Outcome.Success -> {
-                    library = r.value.libraryOrNull()
-                    _step.value = r.value
-                }
-                is Outcome.Failure -> {
-                    selectionsDraft = null
-                    _step.value = EditorStep.Details(draft.copy(problem = r.error.message))
+        fun editSingleSource(draft: EditorDraft) {
+            val picked = modeFor(draft.source)
+            if (picked == null) {
+                updateDraft { it.copy(problem = "This channel's content cannot be edited here") }
+                return
+            }
+            selectionsDraft = draft
+            sourceTarget = SourceTarget.REPLACE_ALL
+            returnToReview = false
+            editIndex = 0
+            mode = picked
+            _step.value = EditorStep.Loading
+            viewModelScope.launch {
+                when (val r = loader.pickerForEdit(draft.source)) {
+                    is Outcome.Success -> {
+                        library = r.value.libraryOrNull()
+                        _step.value = r.value
+                    }
+                    is Outcome.Failure -> {
+                        selectionsDraft = null
+                        _step.value = EditorStep.Details(draft.copy(problem = r.error.message))
+                    }
                 }
             }
+        }
+
+        val draft = (_step.value as? EditorStep.Details)?.draft ?: return
+        when {
+            draft.editing?.holiday != null -> Unit
+            draft.source is ProgrammingSource.Union -> openReview(draft)
+            else -> editSingleSource(draft)
+        }
+    }
+
+    /** Combined-source list: add, replace one row, remove a row, or return to the form. */
+    fun onSources(action: SourcesUiAction) {
+        fun beginReplace(effect: SourcesEffect.Replace) {
+            selectionsDraft = effect.draft
+            sourceTarget = SourceTarget.REPLACE_INDEX
+            editIndex = effect.index
+            returnToReview = true
+            mode = modeFor(effect.leaf) ?: mode
+            _step.value = EditorStep.Loading
+            viewModelScope.launch {
+                when (val r = loader.pickerForEdit(effect.leaf)) {
+                    is Outcome.Success -> {
+                        library = r.value.libraryOrNull()
+                        _step.value = r.value
+                    }
+                    is Outcome.Failure -> openReview(effect.draft, r.error.message)
+                }
+            }
+        }
+
+        when (val effect = EditorSourcesOps.effect(_step.value, action)) {
+            is SourcesEffect.Append -> {
+                selectionsDraft = effect.draft
+                sourceTarget = SourceTarget.APPEND
+                editIndex = 0
+                returnToReview = effect.fromReview
+                goLibraries()
+            }
+            is SourcesEffect.Replace -> beginReplace(effect)
+            is SourcesEffect.Review -> if (effect.reload) {
+                openReview(effect.draft, effect.problem)
+            } else {
+                _step.update { current ->
+                    if (current is EditorStep.ReviewSources) {
+                        current.copy(draft = effect.draft, problem = effect.problem)
+                    } else {
+                        current
+                    }
+                }
+            }
+            is SourcesEffect.Details -> {
+                selectionsDraft = null
+                returnToReview = false
+                _step.value = EditorStep.Details(effect.draft)
+            }
+            SourcesEffect.Ignore -> Unit
         }
     }
 
     fun act(action: EditAction) {
+        fun outcomeStep(r: Outcome<Channel>): EditorStep = when (r) {
+            is Outcome.Success -> EditorStep.Saved(r.value.name, r.value.number)
+            is Outcome.Failure -> EditorStep.Failed(r.error.message)
+        }
+
         val c = (_step.value as? EditorStep.Details)?.draft?.editing ?: return
         _step.value = EditorStep.Saving(c.name, building = action == EditAction.REFRESH_LINEUP)
         viewModelScope.launch {
             _step.value = when (action) {
                 EditAction.DELETE -> runCatching { repository.delete(c.id) }
-                    .fold({ EditorStep.Closed }, { EditorStep.Failed(it.message ?: "Could not delete the channel") })
-                EditAction.REFRESH_LINEUP -> when (val r = repository.refreshLineup(c.id, applyNow = false)) {
-                    is Outcome.Success -> EditorStep.Saved(r.value.name, r.value.number)
-                    is Outcome.Failure -> EditorStep.Failed(r.error.message)
-                }
+                    .fold(
+                        { EditorStep.Closed },
+                        { EditorStep.Failed(it.message ?: "Could not delete the channel") },
+                    )
+                EditAction.REFRESH_LINEUP -> outcomeStep(repository.refreshLineup(c.id, applyNow = false))
+                EditAction.RESTART_EPISODE_ONE -> outcomeStep(
+                    EditorSelectionsOps.restartFromEpisodeOne(repository, c, clock.now()),
+                )
             }
         }
     }
@@ -192,20 +295,24 @@ class EditorViewModel @Inject constructor(
         when (s) {
             is EditorStep.PickLibrary -> when {
                 s.pane != LibraryPane.MAIN -> _step.value = EditorLibraryOps.closePane(s)
-                selectionsDraft != null -> cancelSelections()
-                else -> _step.value = EditorStep.ChooseMode(library ?: s.library, modesFor())
+                selectionsDraft != null -> pickerReturn.restore()
+                else -> _step.value = EditorStep.ChooseMode(s.library, modesFor())
             }
             is EditorStep.PickCollection, is EditorStep.PickPlaylist -> {
                 if (selectionsDraft != null) {
-                    cancelSelections()
+                    pickerReturn.restore()
                 } else {
                     val lib = library ?: s.libraryOrNull() ?: return
                     _step.value = EditorStep.ChooseMode(lib, modesFor())
                 }
             }
             is EditorStep.Details -> if (s.draft.editing == null) {
-                val lib = library ?: return goLibraries()
-                openMode(lib, mode)
+                if (s.draft.source is ProgrammingSource.Union) {
+                    openReview(s.draft, fromDetailsBack = true)
+                } else {
+                    val lib = library ?: return goLibraries()
+                    openMode(lib, mode)
+                }
             }
             else -> Unit
         }
@@ -240,23 +347,60 @@ class EditorViewModel @Inject constructor(
         }
     }
 
-    /** Create flow builds a new Details draft; Edit Selections only patches source on the open draft. */
+    /** Create flow builds a new Details draft. A picker opened from the form patches that draft. */
     private fun applySource(source: ProgrammingSource, suggestedName: String) {
-        val editing = selectionsDraft
-        if (editing != null) {
-            selectionsDraft = null
-            _step.value = EditorSelectionsOps.applyToDraft(editing, source)
+        val pending = selectionsDraft
+        if (pending == null) {
+            viewModelScope.launch {
+                val number = repository.nextFreeNumber()
+                _step.value = EditorStep.Details(EditorDraft(source, suggestedName, suggestedName, number))
+            }
             return
         }
-        viewModelScope.launch {
-            val number = repository.nextFreeNumber()
-            _step.value = EditorStep.Details(EditorDraft(source, suggestedName, suggestedName, number))
+        when (sourceTarget) {
+            SourceTarget.REPLACE_ALL -> {
+                selectionsDraft = null
+                returnToReview = false
+                _step.value = EditorSelectionsOps.applyToDraft(pending, source)
+            }
+            SourceTarget.APPEND -> openReview(
+                pending.copy(source = EditorSourcesOps.append(pending.source, source), problem = null),
+            )
+            SourceTarget.REPLACE_INDEX -> openReview(
+                pending.copy(
+                    source = EditorSourcesOps.replaceAt(pending.source, editIndex, source),
+                    problem = null,
+                ),
+            )
         }
     }
 
-    private fun cancelSelections() {
-        val draft = selectionsDraft ?: return
+    private fun openReview(draft: EditorDraft, problem: String? = null, fromDetailsBack: Boolean = false) {
         selectionsDraft = null
-        _step.value = EditorStep.Details(draft)
+        returnToReview = false
+        reviewFromDetailsBack = fromDetailsBack
+        sourceTarget = SourceTarget.REPLACE_ALL
+        editIndex = 0
+        _step.value = EditorStep.Loading
+        viewModelScope.launch {
+            val items = loader.summarizeSources(draft.source)
+            _step.value = EditorStep.ReviewSources(draft, items, problem)
+        }
+    }
+
+    private enum class SourceTarget { REPLACE_ALL, APPEND, REPLACE_INDEX }
+
+    /** Returns from an in-progress picker to the source list or the details form. */
+    private inner class PickerReturn {
+        fun restore() {
+            val draft = selectionsDraft ?: return
+            if (returnToReview) {
+                openReview(draft)
+            } else {
+                selectionsDraft = null
+                returnToReview = false
+                _step.value = EditorStep.Details(draft)
+            }
+        }
     }
 }

@@ -1,10 +1,12 @@
 package net.clickarr.data
 
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import kotlin.time.Duration.Companion.minutes
+import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.Collection
 import net.clickarr.core.model.EpisodeRuns
 import net.clickarr.core.model.Library
@@ -170,5 +172,90 @@ class SuggestionRulesTest {
         plan.map { it.name } shouldContain "NBC"
         plan.map { it.name } shouldContain "A24 Movies"
         plan.map { it.name } shouldContain "Universal Pictures"
+    }
+
+    @Test
+    fun `a collection in one library keeps its own source and reason`() {
+        val movie = SuggestionRules.collections(
+            scan(collections = listOf(films to Collection(ref("lotr"), "The Lord of the Rings", itemCount = 3))),
+            SuggestionRules.NORMAL,
+        ).single()
+        movie.name shouldBe "The Lord of the Rings"
+        movie.source shouldBe ProgrammingSource.Collection(ref("lotr"))
+        movie.reason shouldBe "Your collection: 3 movies, in order"
+        movie.icon shouldBe ChannelIcon.Glyph("film")
+
+        val show = SuggestionRules.collections(
+            scan(collections = listOf(tv to Collection(ref("sitcoms"), "Sitcom Classics", itemCount = 4))),
+            SuggestionRules.NORMAL,
+        ).single()
+        show.source shouldBe ProgrammingSource.Collection(ref("sitcoms"))
+        show.reason shouldBe "Your collection: 4 shows, in order"
+        show.icon shouldBe ChannelIcon.Glyph("tv")
+    }
+
+    @Test
+    fun `same-name collections across libraries merge into one union without duplicates`() {
+        val moreTv = Library(ref("more-tv"), "More TV", LibraryKind.SHOWS)
+        val suggestions = SuggestionRules.collections(
+            scan(
+                collections = listOf(
+                    films to Collection(ref("halloween"), "Halloween", itemCount = 12),
+                    films to Collection(ref("sw-m"), "Star Wars", itemCount = 2),
+                    tv to Collection(ref("sw-t"), " star wars ", itemCount = 4),
+                    moreTv to Collection(ref("sw-2"), "Star Wars", itemCount = 3),
+                    tv to Collection(ref("peanuts"), "Peanuts", itemCount = 5),
+                    films to Collection(ref("part-m"), "Partial", itemCount = 3),
+                    tv to Collection(ref("part-t"), "Partial", itemCount = null),
+                    films to Collection(ref("tiny-m"), "Tiny", itemCount = 1),
+                    tv to Collection(ref("tiny-t"), "Tiny", itemCount = 0),
+                    films to Collection(ref("mystery-m"), "Mystery", itemCount = null),
+                    tv to Collection(ref("mystery-t"), "Mystery", itemCount = null),
+                ),
+            ),
+            SuggestionRules.NORMAL,
+        )
+        suggestions.map { it.name } shouldContainExactly listOf("Halloween", "Star Wars", "Peanuts", "Partial", "Mystery")
+
+        val merged = suggestions.first { it.name == "Star Wars" }
+        merged.source shouldBe ProgrammingSource.Union(
+            listOf(
+                ProgrammingSource.Collection(ref("sw-m")),
+                ProgrammingSource.Collection(ref("sw-t")),
+                ProgrammingSource.Collection(ref("sw-2")),
+            ),
+        )
+        merged.reason shouldBe "Combined collection: 9 items across 3 libraries"
+        merged.order shouldBe OrderingMode.SEQUENTIAL
+        merged.icon shouldBe ChannelIcon.Glyph("clapperboard")
+
+        suggestions.first { it.name == "Halloween" }.reason shouldBe "Your collection: 12 movies, in order"
+        suggestions.first { it.name == "Peanuts" }.source shouldBe ProgrammingSource.Collection(ref("peanuts"))
+        suggestions.first { it.name == "Peanuts" }.reason shouldBe "Your collection: 5 shows, in order"
+        suggestions.first { it.name == "Partial" }.reason shouldBe "Combined collection: 3 items across 2 libraries"
+        suggestions.first { it.name == "Mystery" }.reason shouldBe "Combined collection across 2 libraries"
+        suggestions.map { it.name } shouldNotContain "Tiny"
+    }
+
+    @Test
+    fun `a merged collection with counts null and 1 is kept`() {
+        val suggestions = SuggestionRules.collections(
+            scan(
+                collections = listOf(
+                    films to Collection(ref("shared-m"), "Shared", itemCount = null),
+                    tv to Collection(ref("shared-t"), "Shared", itemCount = 1),
+                ),
+            ),
+            SuggestionRules.NORMAL,
+        )
+        val merged = suggestions.single()
+        merged.name shouldBe "Shared"
+        merged.source shouldBe ProgrammingSource.Union(
+            listOf(
+                ProgrammingSource.Collection(ref("shared-m")),
+                ProgrammingSource.Collection(ref("shared-t")),
+            ),
+        )
+        merged.reason shouldBe "Combined collection: 1 items across 2 libraries"
     }
 }

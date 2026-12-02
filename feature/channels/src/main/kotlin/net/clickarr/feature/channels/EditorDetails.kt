@@ -3,6 +3,8 @@ package net.clickarr.feature.channels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,9 +29,11 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
 import kotlin.time.Duration.Companion.minutes
+import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.EpisodeRuns
 import net.clickarr.core.model.OrderingMode
+import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrGlyphs
@@ -49,6 +53,14 @@ internal fun EditorDetails(d: EditorDraft, vm: EditorViewModel) {
 
 @Composable
 private fun DetailsFields(d: EditorDraft, vm: EditorViewModel) {
+    val sourceCount = EditorSourcesOps.flatten(d.source).size
+    if (sourceCount > 1) {
+        Text(
+            "Combined channel: $sourceCount sources",
+            style = ClickarrTextStyles.Body,
+            color = ClickarrColors.TextSecondary,
+        )
+    }
     Text("Name", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
     Row(
         Modifier
@@ -122,26 +134,75 @@ private fun DetailsFields(d: EditorDraft, vm: EditorViewModel) {
     DetailsActions(d, vm)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailsActions(d: EditorDraft, vm: EditorViewModel) {
     val editing = d.editing
     if (editing == null) {
-        Button(onClick = vm::save, modifier = Modifier.padding(top = 8.dp)) { Text("Create channel") }
-    } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
-            Button(onClick = { vm.act(EditAction.REFRESH_LINEUP) }) { Text("Refresh Lineup") }
-            if (editing.holiday == null) {
-                Button(onClick = vm::editSelections) { Text("Edit Selections") }
+        val combined = d.source is ProgrammingSource.Union
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(top = 8.dp),
+        ) {
+            Button(onClick = vm::save) { Text("Create channel") }
+            if (combined) {
+                Button(onClick = { vm.onSources(SourcesUiAction.OpenReview) }) { Text("Review sources") }
             }
-            Button(onClick = vm::save) { Text("Save Changes") }
-            Button(onClick = { vm.act(EditAction.DELETE) }) { Text("Delete Channel") }
+            Button(onClick = { vm.onSources(SourcesUiAction.AddSource) }) { Text("Add another source") }
         }
         Text(
-            "A refreshed lineup starts when the current program ends, so every TV switches together.",
+            if (combined) {
+                "Review sources to check this combination, or add another one to the channel."
+            } else {
+                "Add another source to combine it with this one on the same channel."
+            },
             style = ClickarrTextStyles.Caption,
             color = ClickarrColors.TextMuted,
         )
+    } else {
+        EditActions(editing, vm)
     }
+}
+
+/** Edit actions wrap so Refresh, Edit, Add, Restart, Save, and Delete all stay on a 1080p screen. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditActions(editing: Channel, vm: EditorViewModel) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.padding(top = 8.dp),
+    ) {
+        Button(onClick = { vm.act(EditAction.REFRESH_LINEUP) }) { Text("Refresh Lineup") }
+        if (editing.holiday == null) {
+            Button(onClick = vm::editSelections) { Text("Edit Selections") }
+            Button(onClick = { vm.onSources(SourcesUiAction.AddSource) }) { Text("Add source") }
+        }
+        if (editing.order == OrderingMode.SEQUENTIAL) {
+            Button(onClick = { vm.act(EditAction.RESTART_EPISODE_ONE) }) { Text(restartLabel(editing)) }
+        }
+        Button(onClick = vm::save) { Text("Save Changes") }
+        Button(onClick = { vm.act(EditAction.DELETE) }) { Text("Delete Channel") }
+    }
+    Text(
+        "A refreshed lineup starts when the current program ends, so every TV switches together.",
+        style = ClickarrTextStyles.Caption,
+        color = ClickarrColors.TextMuted,
+    )
+    if (editing.order == OrderingMode.SEQUENTIAL) {
+        Text(restartHint(editing), style = ClickarrTextStyles.Caption, color = ClickarrColors.TextMuted)
+    }
+}
+
+/** TV shows restart at episode 1. Movies, collections, playlists, and combined channels restart at the first item. */
+private fun restartLabel(editing: Channel): String =
+    if (editing.source is ProgrammingSource.Shows) "Restart from episode 1" else "Restart from start"
+
+private fun restartHint(editing: Channel): String = if (editing.source is ProgrammingSource.Shows) {
+    "Starts this channel at episode 1 right now, on every TV tuned to it."
+} else {
+    "Starts this channel at the first item right now, on every TV tuned to it."
 }
 
 /** The Lucide palette as a row of square chips; the first chip is "no icon" (design language 1.6). */

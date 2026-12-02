@@ -16,27 +16,17 @@ import kotlinx.datetime.LocalDate
 import net.clickarr.core.common.AppTime
 import net.clickarr.core.common.Clock
 import net.clickarr.core.common.Outcome
-import net.clickarr.core.common.titleSortKey
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.Holiday
-import net.clickarr.core.model.Library
-import net.clickarr.core.model.LibraryKind
-import net.clickarr.core.model.MediaFilter
-import net.clickarr.core.model.MediaRef
-import net.clickarr.core.model.Movie
 import net.clickarr.core.model.OrderingMode
-import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.data.ChannelRepository
 import net.clickarr.data.ProviderRegistry
-import net.clickarr.provider.api.MediaProvider
-import net.clickarr.provider.api.Page
-import net.clickarr.provider.api.PageOf
 
 /**
- * Settings, Channels, Holiday channels. Each holiday can be switched on, and is then filled from genres, Plex
- * collections, or hand-picked movies. Switching one on creates a shuffled, back-to-back channel tagged with the
- * holiday, so it only shows in that holiday's window; switching it off deletes the channel.
+ * Settings, Channels, Holiday channels. Each holiday can be switched on, and is then filled from genres,
+ * collections, hand-picked movies, playlists, or whole TV shows. Switching one on creates a shuffled, back-to-back
+ * channel tagged with the holiday, so it only shows in that holiday's window; switching it off deletes the channel.
  */
 @HiltViewModel
 class HolidaysViewModel @Inject constructor(
@@ -48,9 +38,14 @@ class HolidaysViewModel @Inject constructor(
         GENRES("Genres", "Every movie in the genres you pick. Grows as you add movies."),
         COLLECTIONS("Collections", "The collections you pick from your server."),
         SELECTION("Selection", "Exactly the movies you pick."),
+        PLAYLISTS("Playlists", "The playlists you pick from your server, including holiday TV episodes."),
+        SHOWS("TV shows", "Whole TV series you pick from your server."),
     }
 
-    /** One choice in a picker: a genre name, a collection, or a movie. [key] is unique within the list. */
+    /**
+     * One choice in a picker: a genre, a collection, a movie, a playlist, or a TV show.
+     * [key] is unique within the list.
+     */
     data class Option(val key: String, val label: String, val detail: String?)
 
     sealed interface Step {
@@ -105,7 +100,7 @@ class HolidaysViewModel @Inject constructor(
                 is Outcome.Failure -> Step.Failed(r.error.message)
                 is Outcome.Success -> {
                     val number = channels.value[holiday]?.number ?: DEFAULT_NUMBER
-                    checkNumber(Step.Pick(holiday, mode, options(r.value, mode), emptySet(), number))
+                    checkNumber(Step.Pick(holiday, mode, HolidaysOps.options(r.value, mode), emptySet(), number))
                 }
             }
         }
@@ -138,7 +133,7 @@ class HolidaysViewModel @Inject constructor(
             existing?.let { runCatching { repository.delete(it.id) } }
             val number = s.number
             val r = repository.create(
-                number, s.holiday.label, sourceFor(scan, s.mode, s.picked), OrderingMode.SHUFFLE, null,
+                number, s.holiday.label, HolidaysOps.sourceFor(scan, s.mode, s.picked), OrderingMode.SHUFFLE, null,
                 ChannelIcon.Glyph(GLYPH.getValue(s.holiday)), null, s.holiday,
             )
             _step.value = when (r) {
@@ -150,71 +145,18 @@ class HolidaysViewModel @Inject constructor(
 
     // ---- The library, read once per visit ----
 
-    private class Scan(
-        val movies: Map<Library, kotlin.collections.List<Movie>>,
-        val collections: kotlin.collections.List<Pair<Library, net.clickarr.core.model.Collection>>,
-    )
+    private var cached: HolidaysOps.Scan? = null
 
-    private var cached: Scan? = null
-
-    private suspend fun library(): Outcome<Scan> {
+    private suspend fun library(): Outcome<HolidaysOps.Scan> {
         cached?.let { return Outcome.Success(it) }
         val provider = registry.primary
             ?: return Outcome.Failure(net.clickarr.core.common.ClickarrError.Invalid("No server connected"))
-        val libraries = when (val r = provider.libraries()) {
-            is Outcome.Success -> r.value
-            is Outcome.Failure -> return r
-        }
-        val movies = LinkedHashMap<Library, kotlin.collections.List<Movie>>()
-        val collections = ArrayList<Pair<Library, net.clickarr.core.model.Collection>>()
-        for (lib in libraries) {
-            if (lib.kind == LibraryKind.MOVIES) movies[lib] = allMovies(provider, lib)
-            (provider.collections(lib.ref) as? Outcome.Success)?.value?.forEach { collections += lib to it }
-        }
-        return Outcome.Success(Scan(movies, collections).also { cached = it })
-    }
-
-    private suspend fun allMovies(provider: MediaProvider, lib: Library): kotlin.collections.List<Movie> {
-        val all = ArrayList<Movie>()
-        var page = Page.first()
-        while (true) {
-            val r: PageOf<Movie> = (provider.movies(lib.ref, page) as? Outcome.Success)?.value ?: return all
-            all += r.items
-            if (!r.hasMore || all.size >= MAX_MOVIES) return all
-            page = page.next()
+        return HolidaysOps.load(provider).also { result ->
+            if (result is Outcome.Success) cached = result.value
         }
     }
-
-    private fun options(scan: Scan, mode: Mode): kotlin.collections.List<Option> = when (mode) {
-        Mode.GENRES -> scan.movies.values.flatten().flatMap { it.genres }.groupingBy { it }.eachCount().entries
-            .sortedBy { titleSortKey(it.key) }
-            .map { (genre, n) -> Option(genre, genre, "$n movies") }
-        Mode.COLLECTIONS -> scan.collections.sortedBy { titleSortKey(it.second.name) }.map { (lib, c) ->
-            Option(key(c.ref), c.name, listOfNotNull(c.itemCount?.let { "$it items" }, lib.name).joinToString(" · "))
-        }
-        Mode.SELECTION -> scan.movies.values.flatten().sortedBy { titleSortKey(it.title) }
-            .map { m -> Option(key(m.ref), m.title, m.year?.toString()) }
-    }
-
-    /** Genres become one library filter per movie library; several collections or movies become one channel. */
-    private fun sourceFor(scan: Scan, mode: Mode, picked: Set<String>): ProgrammingSource {
-        val parts: kotlin.collections.List<ProgrammingSource> = when (mode) {
-            Mode.GENRES -> scan.movies.entries
-                .filter { (_, movies) -> movies.any { m -> m.genres.any { it in picked } } }
-                .map { (lib, _) -> ProgrammingSource.Library(lib.ref, MediaFilter(genres = picked)) }
-            Mode.COLLECTIONS -> scan.collections.filter { (_, c) -> key(c.ref) in picked }
-                .map { (_, c) -> ProgrammingSource.Collection(c.ref) }
-            Mode.SELECTION -> listOf(
-                ProgrammingSource.Explicit(scan.movies.values.flatten().filter { key(it.ref) in picked }.map { it.ref }),
-            )
-        }
-        return parts.singleOrNull() ?: ProgrammingSource.Union(parts)
-    }
-
-    private fun key(ref: MediaRef) = "${ref.provider.value}/${ref.id.value}"
 
     private companion object {
-        const val MAX_MOVIES = 5_000
         const val DEFAULT_NUMBER = 100
         const val MAX_NUMBER = 9_999
         val GLYPH = mapOf(
