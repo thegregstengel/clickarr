@@ -19,7 +19,7 @@ import net.clickarr.playback.core.DisplayRefreshMode
  * is set to Always, and restores the default display mode (`0`) when turning off or leaving playback.
  */
 @Composable
-internal fun MatchDisplayRefreshRate(mode: String, videoFrameRate: Float?) {
+fun MatchDisplayRefreshRate(mode: String, videoFrameRate: Float?) {
     val context = LocalContext.current
     val activity = context.findActivity() ?: return
 

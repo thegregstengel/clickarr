@@ -165,18 +165,187 @@ class TuneControllerTest {
     }
 
     @Test
-    fun `resume after pause goes back to the live position, not the paused one`() = runTest {
+    fun `resume after pause continues from the paused position and marks behind live`() = runTest {
         val h = Harness(this, provider, lineup, anchor + 2.minutes)
         h.controller.tune(channel)
         advanceTimeBy(301)
         runCurrent()
+        h.engine.emit(PlayerEvent.FirstFrame)
+        runCurrent()
         h.controller.pause()
+        val held = h.controller.state.value.position
         h.controller.state.value.status shouldBe TuneStatus.Paused
+        h.controller.state.value.behindLive shouldBe false
+        h.engine.isPlaying shouldBe false
+        h.engine.position() shouldBe held
+        h.engine.loads.size shouldBe 1
         advanceTimeBy(3.minutes.inWholeMilliseconds)
+        runCurrent()
+        h.controller.state.value.status shouldBe TuneStatus.Paused
+        h.controller.state.value.behindLive shouldBe true
+        h.controller.state.value.position shouldBe held
+        h.controller.state.value.airing.shouldNotBeNull().entry.title shouldBe entries[0].title
+        h.engine.seeks.size shouldBe 0
         h.controller.resume()
         runCurrent()
+        h.engine.loads.size shouldBe 1
+        h.engine.seeks.size shouldBe 0
+        h.engine.isPlaying shouldBe true
+        h.engine.position() shouldBe held
+        h.controller.state.value.status shouldBe TuneStatus.Playing
+        h.controller.state.value.behindLive shouldBe true
+        h.controller.state.value.position shouldBe held
+    }
+
+    @Test
+    fun `jump to live after pause or behind-live resume re-syncs to the live offset`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 2.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(301)
+        runCurrent()
+        h.engine.emit(PlayerEvent.FirstFrame)
+        runCurrent()
+        h.controller.pause()
+        advanceTimeBy(3.minutes.inWholeMilliseconds)
+        runCurrent()
+        h.controller.state.value.behindLive shouldBe true
+        h.controller.jumpToLive()
+        runCurrent()
         h.engine.loads.size shouldBe 2
-        h.engine.loads.last().startAt shouldBe 5.minutes + 301.milliseconds // 2 min + 301 ms elapsed + 3 min
+        h.controller.state.value.behindLive shouldBe false
+        val live = h.controller.state.value.airing.shouldNotBeNull()
+        live.entry.title shouldBe entries[0].title
+        h.engine.loads.last().startAt shouldBe h.clock.now() - live.start
+
+        h.engine.emit(PlayerEvent.FirstFrame)
+        runCurrent()
+        h.controller.pause()
+        advanceTimeBy(1.minutes.inWholeMilliseconds)
+        runCurrent()
+        h.controller.resume()
+        runCurrent()
+        h.controller.state.value.behindLive shouldBe true
+        h.engine.loads.size shouldBe 2
+        advanceTimeBy(30.seconds.inWholeMilliseconds)
+        runCurrent()
+        h.controller.jumpToLive()
+        runCurrent()
+        h.engine.loads.size shouldBe 3
+        h.controller.state.value.behindLive shouldBe false
+        val again = h.controller.state.value.airing.shouldNotBeNull()
+        h.engine.loads.last().startAt shouldBe h.clock.now() - again.start
+    }
+
+    @Test
+    fun `drift correction is skipped while playing behind live`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 5.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(301)
+        runCurrent()
+        h.engine.emit(PlayerEvent.FirstFrame)
+        runCurrent()
+        h.controller.pause()
+        advanceTimeBy(1.minutes.inWholeMilliseconds)
+        runCurrent()
+        h.controller.resume()
+        runCurrent()
+        h.controller.state.value.behindLive shouldBe true
+        h.engine.stall(10.seconds)
+        advanceTimeBy(10.seconds.inWholeMilliseconds)
+        runCurrent()
+        h.engine.seeks.size shouldBe 0
+        h.engine.loads.size shouldBe 1
+    }
+
+    @Test
+    fun `paused or behind-live program is not cut off at original slot end and tunes live when it finishes`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 20.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(301)
+        runCurrent()
+        h.engine.emit(PlayerEvent.FirstFrame)
+        runCurrent()
+        h.controller.pause()
+        h.engine.emit(PlayerEvent.Ended)
+        runCurrent()
+        h.controller.state.value.status shouldBe TuneStatus.Paused
+        advanceTimeBy(12.minutes.inWholeMilliseconds)
+        runCurrent()
+        h.controller.state.value.status shouldBe TuneStatus.Paused
+        h.controller.state.value.behindLive shouldBe true
+        h.controller.state.value.airing.shouldNotBeNull().entry.title shouldBe entries[0].title
+        h.engine.loads.size shouldBe 1
+
+        h.controller.resume()
+        runCurrent()
+        h.controller.state.value.status shouldBe TuneStatus.Playing
+        h.controller.state.value.behindLive shouldBe true
+        h.controller.state.value.airing.shouldNotBeNull().entry.title shouldBe entries[0].title
+
+        h.engine.emit(PlayerEvent.Ended)
+        runCurrent()
+        h.controller.state.value.behindLive shouldBe false
+        h.controller.state.value.airing.shouldNotBeNull().entry.title shouldBe entries[1].title
+    }
+
+    @Test
+    fun `channel change while behind live tunes the new channel live`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 4.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(301)
+        runCurrent()
+        h.engine.emit(PlayerEvent.FirstFrame)
+        runCurrent()
+        h.controller.pause()
+        advanceTimeBy(2.minutes.inWholeMilliseconds)
+        runCurrent()
+        h.controller.resume()
+        runCurrent()
+        h.controller.state.value.behindLive shouldBe true
+        val other = channel.copy(id = ChannelId("11"), number = 11, name = "Other")
+        h.controller.tune(other)
+        h.controller.state.value.behindLive shouldBe false
+        h.controller.state.value.channel?.number shouldBe 11
+        advanceTimeBy(301)
+        runCurrent()
+        h.engine.loads.size shouldBe 2
+        h.controller.state.value.behindLive shouldBe false
+        h.controller.state.value.channel?.number shouldBe 11
+        val airing = h.controller.state.value.airing.shouldNotBeNull()
+        // advanceTimeBy(301) runs the 300 ms debounce, then leaves the clock 1 ms later.
+        h.engine.loads.last().startAt shouldBe h.clock.now() - airing.start - 1.milliseconds
+    }
+
+    @Test
+    fun `recoverable stream error while playing behind live past original content end reconnects at live`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 2.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(301)
+        runCurrent()
+        h.engine.emit(PlayerEvent.FirstFrame)
+        runCurrent()
+        h.controller.pause()
+        advanceTimeBy(1.minutes.inWholeMilliseconds)
+        runCurrent()
+        h.controller.resume()
+        runCurrent()
+        h.controller.state.value.behindLive shouldBe true
+        advanceTimeBy(30.minutes.inWholeMilliseconds)
+        runCurrent()
+        h.controller.state.value.airing.shouldNotBeNull().entry.title shouldBe entries[0].title
+        h.controller.state.value.status shouldBe TuneStatus.Playing
+        h.engine.loads.size shouldBe 1
+        h.engine.emit(PlayerEvent.Error("ERROR_CODE_IO_BAD_HTTP_STATUS", recoverable = true))
+        runCurrent()
+        h.controller.state.value.status shouldBe TuneStatus.Loading
+        advanceTimeBy(2.seconds.inWholeMilliseconds + 1)
+        runCurrent()
+        h.engine.loads.size shouldBe 2
+        h.controller.state.value.behindLive shouldBe false
+        val airing = h.controller.state.value.airing.shouldNotBeNull()
+        airing.entry.title shouldBe entries[1].title
+        // advanceTimeBy(2s + 1ms) runs the 2 s reconnect delay, then leaves the clock 1 ms later.
+        h.engine.loads.last().startAt shouldBe h.clock.now() - airing.start - 1.milliseconds
     }
 
     @Test
@@ -256,6 +425,23 @@ class TuneControllerTest {
         h.engine.emit(PlayerEvent.Error("ERROR_CODE_IO_BAD_HTTP_STATUS", recoverable = true))
         runCurrent()
         h.controller.state.value.status shouldBe TuneStatus.Loading
+    }
+
+    @Test
+    fun `pausing during tune debounce keeps the incoming session paused`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 5.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(100)
+        h.controller.pause()
+        advanceTimeBy(300)
+        runCurrent()
+        h.engine.loads.size shouldBe 1
+        h.engine.isPlaying shouldBe false
+        h.controller.state.value.status shouldBe TuneStatus.Paused
+        h.controller.resume()
+        runCurrent()
+        h.engine.isPlaying shouldBe true
+        h.controller.state.value.status shouldBe TuneStatus.Playing
     }
 
     @Test

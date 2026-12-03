@@ -51,10 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import coil3.compose.AsyncImage
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -77,11 +75,11 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.datetime.Instant
-import kotlinx.datetime.LocalDate
 import net.clickarr.core.common.AppTime
 import net.clickarr.core.model.Airing
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelIcon
+import net.clickarr.core.model.ChannelId
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrTextStyles
@@ -91,16 +89,13 @@ import net.clickarr.ui.design.clickarrFocusable
 private val CHANNEL_COLUMN = 288.dp
 private val ROW_HEIGHT = 64.dp
 private val HEADER_HEIGHT = 40.dp
-// Twice the first cut's height: the thumbnail stays 16:9 and the synopsis gets room to read.
-private val PREVIEW_HEIGHT = 208.dp
-private val PREVIEW_THUMB_WIDTH = 368.dp
-private const val PREVIEW_SYNOPSIS_LINES = 5
 private const val ROW_JUMP = 5
 private const val VISIBLE_HALF_HOURS = 4
 private val TIME_JUMP = 3.hours
 
 /**
  * Grid guide (design language 4, "Guide grid"). OK on a cell tunes to that channel.
+ * The preview band sits above the time header and is not focusable.
  *
  * On TV, Compose's default bring-into-view spec scrolls a focused item to a pivot position, which
  * would shift the whole grid every time focus moves. The guide manages its own horizontal scroll, so
@@ -109,11 +104,13 @@ private val TIME_JUMP = 3.hours
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GuideScreen(
-    onWatch: () -> Unit,
+    onWatch: (ChannelId) -> Unit,
     onlyFavorites: Boolean = false,
     takeFocus: Boolean = true,
     /** Tab (or other chrome) above the grid; Up from the first row lands here when set. */
     exitFocus: FocusRequester? = null,
+    liveInsetActive: Boolean = false,
+    onVideoInsetBounds: (Rect?) -> Unit = {},
     viewModel: GuideViewModel = hiltViewModel(),
 ) {
     val window by viewModel.window.collectAsState()
@@ -129,9 +126,10 @@ fun GuideScreen(
     val actions = GuideActions(
         onFocusAiring = { focused = it; viewModel.focus(it) },
         onDetails = { details = it },
-        onTune = { ch -> viewModel.tune(ch, onWatch) },
+        onTune = { ch -> viewModel.tune(ch) { onWatch(ch.id) } },
         onToggleFavorite = { ch -> viewModel.toggleFavorite(ch.id) },
     )
+    val pane = GuidePane(focused, preview, details, liveInsetActive, onVideoInsetBounds)
     // Two hours fill the grid at any size setting: four half-hour columns beside the channel column.
     BoxWithConstraints {
         val halfHour = (maxWidth - ClickarrDimens.SafeArea - CHANNEL_COLUMN) / VISIBLE_HALF_HOURS
@@ -139,10 +137,19 @@ fun GuideScreen(
         val listState = rememberLazyListState()
         val grid = GuideGrid(w, minutePx, halfHour, scroll, focus, exitFocus, listState)
         CompositionLocalProvider(LocalBringIntoViewSpec provides PlainBringIntoViewSpec) {
-            GuideBody(grid, onlyFavorites, takeFocus, focused, preview, details, actions)
+            GuideBody(grid, onlyFavorites, takeFocus, pane, actions)
         }
     }
 }
+
+/** Focused program, the details card, and the live inset well. */
+private class GuidePane(
+    val focused: Airing?,
+    val preview: GuideViewModel.Preview?,
+    val details: Pair<Channel, Airing>?,
+    val liveInsetActive: Boolean,
+    val onVideoInsetBounds: (Rect?) -> Unit,
+)
 
 /** Everything a row can ask the screen to do. */
 private class GuideActions(
@@ -157,9 +164,7 @@ private fun GuideBody(
     grid: GuideGrid,
     onlyFavorites: Boolean,
     takeFocus: Boolean,
-    focused: Airing?,
-    preview: GuideViewModel.Preview?,
-    details: Pair<Channel, Airing>?,
+    pane: GuidePane,
     actions: GuideActions,
 ) {
     val w = grid.window
@@ -176,6 +181,7 @@ private fun GuideBody(
             scope.launch { grid.focusRow(currentRow(), w.now) }
         }
     }
+    val focusedChannel = pane.focused?.let { airing -> w.rows.firstOrNull { airing in it.airings }?.channel }
     Column(
         Modifier
             .fillMaxSize()
@@ -183,6 +189,13 @@ private fun GuideBody(
             .padding(horizontal = ClickarrDimens.SafeArea / 2)
             .onFocusChanged { if (!it.hasFocus) entered[0] = false },
     ) {
+        GuidePreviewBand(
+            airing = pane.focused,
+            channel = focusedChannel,
+            preview = pane.preview?.takeIf { it.ref == pane.focused?.entry?.ref },
+            liveInsetActive = pane.liveInsetActive,
+            onVideoInsetBounds = pane.onVideoInsetBounds,
+        )
         TimeHeader(w.from, w.to, grid.halfHourWidth, scroll)
         Box(Modifier.weight(1f)) {
             if (w.rows.isEmpty()) {
@@ -215,12 +228,12 @@ private fun GuideBody(
                 }
             }
             NowLine(w, minutePx, scroll.value)
-            details?.let { (ch, a) ->
+            pane.details?.let { (ch, a) ->
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.BottomEnd) {
                     DetailsCard(
                         channel = ch,
                         airing = a,
-                        preview = preview?.takeIf { it.ref == a.entry.ref },
+                        preview = pane.preview?.takeIf { it.ref == a.entry.ref },
                         onTune = { actions.onTune(ch) },
                         onClose = {
                             actions.onDetails(null)
@@ -233,7 +246,6 @@ private fun GuideBody(
                 }
             }
         }
-        PreviewCard(focused, preview?.takeIf { it.ref == focused?.entry?.ref })
     }
 }
 
@@ -652,58 +664,6 @@ private fun NowLine(window: GuideViewModel.Window, minutePx: Float, scrollPx: In
     }
 }
 
-/** The focused program: thumbnail, title, episode and slot, and the synopsis once the server answers. */
-@Composable
-private fun PreviewCard(airing: Airing?, preview: GuideViewModel.Preview?) {
-    Row(
-        // Same breathing room below as the guide keeps at its left edge, so the card does not sit on the screen's edge.
-        Modifier
-            .fillMaxWidth()
-            .height(PREVIEW_HEIGHT + ClickarrDimens.SafeArea / 2)
-            .padding(top = 8.dp, bottom = ClickarrDimens.SafeArea / 2),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        if (airing == null) return
-        Box(
-            Modifier
-                .width(PREVIEW_THUMB_WIDTH)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(ClickarrDimens.RadiusCell))
-                .background(ClickarrColors.BgCell),
-        ) {
-            preview?.thumbUrl?.let {
-                AsyncImage(model = it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(airing.entry.title, style = ClickarrTextStyles.ProgramTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val slot = "${timeOfDay(airing.start)} – ${timeOfDay(airing.end)}"
-            Text(
-                listOfNotNull(
-                    airing.entry.subtitle,
-                    slot,
-                    previewReleaseLabel(preview),
-                    preview?.contentRating,
-                ).joinToString("  ·  "),
-                style = ClickarrTextStyles.Secondary,
-                color = ClickarrColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            preview?.summary?.let {
-                Text(
-                    it,
-                    style = ClickarrTextStyles.Secondary,
-                    color = ClickarrColors.TextMuted,
-                    maxLines = PREVIEW_SYNOPSIS_LINES,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
 /** Midnight columns carry the day, so a window that crosses it reads "Sat 12:00 AM". */
 private fun headerLabel(instant: Instant): String {
     val local = AppTime.local(instant)
@@ -714,17 +674,6 @@ private fun headerLabel(instant: Instant): String {
 }
 
 private fun timeOfDay(instant: Instant): String = AppTime.timeOfDay(instant)
-
-internal fun previewReleaseLabel(preview: GuideViewModel.Preview?): String? {
-    preview ?: return null
-    val formatted = preview.airDate?.let(::formatShortDate) ?: preview.year?.toString() ?: return null
-    return if (preview.isEpisode) "Aired $formatted" else formatted
-}
-
-private fun formatShortDate(date: LocalDate): String {
-    val month = date.month.name.lowercase().replaceFirstChar(Char::uppercase).take(3)
-    return "$month ${date.dayOfMonth}, ${date.year}"
-}
 
 /** Frames to wait for a LazyColumn row's FocusRequester to attach after scrollToItem. */
 private const val FOCUS_ATTACH_ATTEMPTS = 16
@@ -740,8 +689,8 @@ private fun LazyListState.isRowFullyVisible(index: Int): Boolean {
  * Scroll the guide list just enough that [index] sits fully in the viewport.
  *
  * Focus can land on a prefetched LazyColumn row via FocusRequester before bring-into-view runs
- * (or when OEM bring-into-view is unreliable). Without this, Down parks the highlight under the
- * preview card and the list never advances (#19).
+ * (or when OEM bring-into-view is unreliable). Without this, Down can park the highlight off the
+ * visible rows and the list never advances (#19).
  */
 private suspend fun LazyListState.ensureRowVisible(index: Int) {
     val info = layoutInfo

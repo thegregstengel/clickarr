@@ -7,8 +7,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -16,13 +19,19 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
 import androidx.navigation.compose.rememberNavController
+import net.clickarr.core.model.ChannelId
 import net.clickarr.feature.channels.ChannelEditorScreen
 import net.clickarr.feature.channels.HolidaysScreen
 import net.clickarr.feature.channels.SuggestScreen
 import net.clickarr.feature.player.PlayerScreen
+import net.clickarr.feature.player.PlayerViewModel
 import net.clickarr.feature.setup.SetupScreen
+import net.clickarr.playback.core.TuneStatus
+import net.clickarr.playback.core.VideoHostMode
+import net.clickarr.playback.core.videoHostMode
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrPalettes
 import net.clickarr.ui.design.ClickarrTheme
@@ -60,18 +69,32 @@ private fun AppContent(onExit: () -> Unit, viewModel: AppViewModel) {
 @Composable
 private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
     val exitGate = rememberExitConfirmGate()
+    var hasWatched by remember { mutableStateOf(start == Routes.PLAYER) }
+    var shellShowsGuide by remember { mutableStateOf(false) }
+    var insetBounds by remember { mutableStateOf<Rect?>(null) }
+    var pendingChannel by remember { mutableStateOf<ChannelId?>(null) }
+    // Activity scope: AppNav sits outside NavHost, so this player survives player <-> shell navigation.
+    val playerVm: PlayerViewModel? = if (hasWatched) hiltViewModel<PlayerViewModel>() else null
+    val tune = if (playerVm == null) null else playerVm.tune.collectAsState().value
+    val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route
+    val mode = videoHostMode(
+        onPlayerRoute = route == Routes.PLAYER,
+        onShellRoute = route?.startsWith("shell") == true,
+        shellShowsGuide = shellShowsGuide,
+        hasPlayer = playerVm != null,
+        hasChannel = tune?.channel != null,
+        isIdle = tune == null || tune.status == TuneStatus.Idle,
+    )
+    if (playerVm != null && pendingChannel != null) {
+        PendingGuideTune(playerVm, pendingChannel) { pendingChannel = null }
+    }
     Box(Modifier.fillMaxSize()) {
         NavHost(navController = nav, startDestination = start) {
             composable(Routes.SETUP) {
                 SetupScreen(onDone = { nav.navigate(Routes.shell("settings", "channels")) { popUpTo(Routes.SETUP) { inclusive = true } } })
             }
-            composable(Routes.PLAYER) {
-                PlayerScreen(
-                    onOpenGuide = { nav.navigate(Routes.shell("guide")) },
-                    onOpenShell = { nav.navigate(Routes.shell()) },
-                    onRootBack = { navigate -> exitGate.onRootBack(wouldFinish = false, navigate = navigate) },
-                )
-            }
+            composable(Routes.PLAYER) { Box(Modifier.fillMaxSize()) }
             composable(
                 Routes.SHELL,
                 arguments = listOf(
@@ -83,13 +106,29 @@ private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
                     initialTab = entry.arguments?.getString("tab") ?: "guide",
                     initialSection = entry.arguments?.getString("section"),
                     exitGate = exitGate,
+                    playback = ShellPlayback(
+                        onTabChanged = { shellShowsGuide = it },
+                        liveInsetActive = mode == VideoHostMode.INSET,
+                        onVideoInsetBounds = { insetBounds = it },
+                    ),
                     callbacks = ShellCallbacks(
-                        onWatch = { nav.navigate(Routes.PLAYER) { popUpTo(Routes.PLAYER) { inclusive = true } } },
+                        onWatch = { channelId ->
+                            hasWatched = true
+                            pendingChannel = pendingTune(playerVm, channelId)
+                            openPlayer(nav)
+                        },
                         onCreateChannel = { nav.navigate(Routes.editor()) },
                         onSuggestChannels = { nav.navigate(Routes.SUGGEST) },
                         onHolidayChannels = { nav.navigate(Routes.HOLIDAYS) },
                         onEditChannel = { nav.navigate(Routes.editor(it.value)) },
-                        onDisconnected = { nav.navigate(Routes.SETUP) { popUpTo(0) { inclusive = true } } },
+                        onDisconnected = {
+                            playerVm?.onStop()
+                            hasWatched = false
+                            pendingChannel = null
+                            insetBounds = null
+                            shellShowsGuide = false
+                            nav.navigate(Routes.SETUP) { popUpTo(0) { inclusive = true } }
+                        },
                         onExit = exitGate::requestExit,
                     ),
                 )
@@ -107,6 +146,37 @@ private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
                 ChannelEditorScreen(channelId = entry.arguments?.getString("channel"), onDone = { nav.popBackStack() })
             }
         }
+        if (playerVm != null) {
+            PlaybackVideoLayer(playerVm, mode, insetBounds)
+            if (mode == VideoHostMode.FULLSCREEN) {
+                PlayerScreen(
+                    onOpenGuide = {
+                        shellShowsGuide = true
+                        nav.navigate(Routes.shell("guide"))
+                    },
+                    onOpenShell = {
+                        shellShowsGuide = true
+                        nav.navigate(Routes.shell())
+                    },
+                    onRootBack = { navigate -> exitGate.onRootBack(wouldFinish = false, navigate = navigate) },
+                    viewModel = playerVm,
+                    showSurface = false,
+                    manageLifecycle = false,
+                )
+            }
+        }
         ExitConfirmHost(exitGate, onExit)
     }
+}
+
+/** Channel to retry once the player exists, or null when this watch needs no further tune. */
+private fun pendingTune(viewModel: PlayerViewModel?, channelId: ChannelId?): ChannelId? {
+    if (channelId == null) return null
+    val vm = viewModel ?: return channelId
+    return if (tuneFromGuide(vm, channelId)) null else channelId
+}
+
+/** Return to the player destination without dropping it from the back stack. */
+private fun openPlayer(nav: NavHostController) {
+    if (!nav.popBackStack(Routes.PLAYER, inclusive = false)) nav.navigate(Routes.PLAYER)
 }

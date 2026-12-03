@@ -19,6 +19,12 @@ internal enum class PlayerFocusHost {
 
     /** Now / upcoming strip. */
     MiniGuide,
+
+    /** Resume, shown while playback is paused. */
+    Resume,
+
+    /** Jump to Live, shown while paused or behind live. */
+    JumpToLive,
 }
 
 /** Resolve which surface owns the remote while a channel plays. */
@@ -27,9 +33,13 @@ internal fun resolvePlayerFocusHost(
     miniGuideOpen: Boolean,
     gearFocused: Boolean,
     overlayVisible: Boolean,
+    resumeFocused: Boolean = false,
+    jumpFocused: Boolean = false,
 ): PlayerFocusHost = when {
     streamPanel -> PlayerFocusHost.StreamPanel
     miniGuideOpen -> PlayerFocusHost.MiniGuide
+    resumeFocused && overlayVisible -> PlayerFocusHost.Resume
+    jumpFocused && overlayVisible -> PlayerFocusHost.JumpToLive
     gearFocused && overlayVisible -> PlayerFocusHost.Gear
     else -> PlayerFocusHost.Park
 }
