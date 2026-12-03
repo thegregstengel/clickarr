@@ -182,6 +182,44 @@ interface FavoriteDao {
 }
 
 @Dao
+interface ChannelGroupDao {
+    @Query("SELECT * FROM channel_group ORDER BY position ASC")
+    fun observeGroups(): Flow<List<ChannelGroupEntity>>
+
+    @Query("SELECT * FROM channel_group_member")
+    fun observeMembers(): Flow<List<ChannelGroupMemberEntity>>
+
+    @Query("SELECT * FROM channel_group ORDER BY position ASC")
+    suspend fun listGroups(): List<ChannelGroupEntity>
+
+    @Query("SELECT * FROM channel_group_member")
+    suspend fun listMembers(): List<ChannelGroupMemberEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGroups(groups: List<ChannelGroupEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMembers(members: List<ChannelGroupMemberEntity>)
+
+    @Query("DELETE FROM channel_group")
+    suspend fun clearGroups()
+
+    @Query("DELETE FROM channel_group_member")
+    suspend fun clearMembers()
+
+    @Query("DELETE FROM channel_group_member WHERE channelId = :channelId")
+    suspend fun deleteMembersForChannel(channelId: String)
+
+    @Transaction
+    suspend fun replaceAll(groups: List<ChannelGroupEntity>, members: List<ChannelGroupMemberEntity>) {
+        clearGroups()
+        clearMembers()
+        upsertGroups(groups)
+        upsertMembers(members)
+    }
+}
+
+@Dao
 interface HouseholdDao {
     @Query("SELECT * FROM household WHERE id = 1")
     suspend fun get(): HouseholdEntity?

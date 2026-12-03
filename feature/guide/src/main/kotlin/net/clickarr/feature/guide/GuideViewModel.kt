@@ -27,10 +27,13 @@ import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.inSeason
 import net.clickarr.core.model.Airing
 import net.clickarr.core.model.Channel
+import net.clickarr.core.model.ChannelGroup
+import net.clickarr.core.model.ChannelGroupId
 import net.clickarr.core.model.ChannelId
 import net.clickarr.core.model.LineupSnapshot
 import net.clickarr.core.model.LineupSnapshotId
 import net.clickarr.core.scheduling.ScheduleStrategy
+import net.clickarr.data.ChannelGroupRepository
 import net.clickarr.data.ChannelRepository
 import net.clickarr.data.DevicePrefs
 import net.clickarr.provider.api.ArtworkSize
@@ -48,6 +51,7 @@ import kotlinx.coroutines.Job
 @HiltViewModel
 class GuideViewModel @Inject constructor(
     private val repository: ChannelRepository,
+    private val groupRepo: ChannelGroupRepository,
     private val strategy: ScheduleStrategy,
     private val clock: Clock,
     private val prefs: DevicePrefs,
@@ -62,6 +66,14 @@ class GuideViewModel @Inject constructor(
         val rows: List<Row>,
         val currentChannelId: String?,
         val favorites: Set<String>,
+        val groups: List<ChannelGroup> = emptyList(),
+    )
+
+    private data class GuideSources(
+        val channels: List<Channel>,
+        val favorites: Set<String>,
+        val hours: Int,
+        val groups: List<ChannelGroup>,
     )
 
     private val _window = MutableStateFlow<Window?>(null)
@@ -135,15 +147,26 @@ class GuideViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            combine(repository.channels, repository.favorites, prefs.guideHours, ticks) { c, f, h, _ ->
-                Triple(c, f.map { it.value }.toSet(), h)
-            }.collectLatest { (c, f, h) ->
-                rebuild(c, f, h)
+            combine(
+                repository.channels,
+                repository.favorites,
+                prefs.guideHours,
+                groupRepo.observe(),
+                ticks,
+            ) { channels, favorites, hours, groups, _ ->
+                GuideSources(channels, favorites.map { it.value }.toSet(), hours, groups)
+            }.collectLatest { sources ->
+                rebuild(sources.channels, sources.favorites, sources.hours, sources.groups)
             }
         }
     }
 
-    private suspend fun rebuild(channels: List<Channel>, favorites: Set<String>, hours: Int) {
+    private suspend fun rebuild(
+        channels: List<Channel>,
+        favorites: Set<String>,
+        hours: Int,
+        groups: List<ChannelGroup>,
+    ) {
         val now = clock.now()
         val from = floorToHalfHour(now)
         val to = from + hours.hours
@@ -155,7 +178,7 @@ class GuideViewModel @Inject constructor(
             val lineup = lineups[ch.lineup] ?: repository.lineup(ch.lineup)?.also { lineups[ch.lineup] = it }
             Row(ch, lineup?.let { strategy.airingsBetween(ch, it, from, to) } ?: emptyList())
         }
-        _window.value = Window(from, to, now, rows, prefs.lastChannelId.first(), favorites)
+        _window.value = Window(from, to, now, rows, prefs.lastChannelId.first(), favorites, groups)
     }
 
     fun toggleFavorite(id: ChannelId) {
@@ -163,6 +186,14 @@ class GuideViewModel @Inject constructor(
             val favorites = _window.value?.favorites.orEmpty()
             runCatching { repository.setFavorite(id, id.value !in favorites) }
                 .onFailure { Log.w(TAG) { "could not update favorite: ${it.message}" } }
+        }
+    }
+
+    /** Adds or removes [channelId] from [groupId]. The guide drops the row when that group is the open filter. */
+    fun toggleGroupMember(groupId: ChannelGroupId, channelId: ChannelId) {
+        viewModelScope.launch {
+            val result = groupRepo.toggleMember(groupId, channelId)
+            if (result is Outcome.Failure) Log.w(TAG) { "could not update group: ${result.error.message}" }
         }
     }
 

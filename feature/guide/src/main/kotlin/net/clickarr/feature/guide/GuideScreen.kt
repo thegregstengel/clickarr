@@ -78,6 +78,7 @@ import kotlinx.datetime.Instant
 import net.clickarr.core.common.AppTime
 import net.clickarr.core.model.Airing
 import net.clickarr.core.model.Channel
+import net.clickarr.core.model.ChannelGroupId
 import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.ChannelId
 import net.clickarr.ui.design.ClickarrColors
@@ -93,8 +94,16 @@ private const val ROW_JUMP = 5
 private const val VISIBLE_HALF_HOURS = 4
 private val TIME_JUMP = 3.hours
 
+/** Which rows the guide shows: every channel, favorites, or one channel group. */
+sealed interface GuideFilter {
+    data object All : GuideFilter
+    data object Favorites : GuideFilter
+    data class Group(val id: ChannelGroupId, val name: String) : GuideFilter
+}
+
 /**
- * Grid guide (design language 4, "Guide grid"). OK on a cell tunes to that channel.
+ * Grid guide (design language 4, "Guide grid"). OK on a program tunes to that channel.
+ * OK on the channel name toggles a favorite, or removes the channel from the open group.
  * The preview band sits above the time header and is not focusable.
  *
  * On TV, Compose's default bring-into-view spec scrolls a focused item to a pivot position, which
@@ -105,7 +114,7 @@ private val TIME_JUMP = 3.hours
 @Composable
 fun GuideScreen(
     onWatch: (ChannelId) -> Unit,
-    onlyFavorites: Boolean = false,
+    filter: GuideFilter = GuideFilter.All,
     takeFocus: Boolean = true,
     /** Tab (or other chrome) above the grid; Up from the first row lands here when set. */
     exitFocus: FocusRequester? = null,
@@ -116,7 +125,7 @@ fun GuideScreen(
     val window by viewModel.window.collectAsState()
     val preview by viewModel.preview.collectAsState()
     val all = window ?: return
-    val w = if (onlyFavorites) all.copy(rows = all.rows.filter { it.channel.id.value in all.favorites }) else all
+    val w = all.copy(rows = filteredRows(all, filter))
     val focus = remember(w.rows.size) { GuideFocus(w.rows.size) }
     val scroll = remember { GuideScroll() }
     val density = LocalDensity.current
@@ -127,7 +136,12 @@ fun GuideScreen(
         onFocusAiring = { focused = it; viewModel.focus(it) },
         onDetails = { details = it },
         onTune = { ch -> viewModel.tune(ch) { onWatch(ch.id) } },
-        onToggleFavorite = { ch -> viewModel.toggleFavorite(ch.id) },
+        onToggleChannel = { ch ->
+            when (filter) {
+                is GuideFilter.Group -> viewModel.toggleGroupMember(filter.id, ch.id)
+                GuideFilter.All, GuideFilter.Favorites -> viewModel.toggleFavorite(ch.id)
+            }
+        },
     )
     val pane = GuidePane(focused, preview, details, liveInsetActive, onVideoInsetBounds)
     // Two hours fill the grid at any size setting: four half-hour columns beside the channel column.
@@ -137,7 +151,7 @@ fun GuideScreen(
         val listState = rememberLazyListState()
         val grid = GuideGrid(w, minutePx, halfHour, scroll, focus, exitFocus, listState)
         CompositionLocalProvider(LocalBringIntoViewSpec provides PlainBringIntoViewSpec) {
-            GuideBody(grid, onlyFavorites, takeFocus, pane, actions)
+            GuideBody(grid, filter, takeFocus, pane, actions)
         }
     }
 }
@@ -156,13 +170,13 @@ private class GuideActions(
     val onFocusAiring: (Airing) -> Unit,
     val onDetails: (Pair<Channel, Airing>?) -> Unit,
     val onTune: (Channel) -> Unit,
-    val onToggleFavorite: (Channel) -> Unit,
+    val onToggleChannel: (Channel) -> Unit,
 )
 
 @Composable
 private fun GuideBody(
     grid: GuideGrid,
-    onlyFavorites: Boolean,
+    filter: GuideFilter,
     takeFocus: Boolean,
     pane: GuidePane,
     actions: GuideActions,
@@ -199,12 +213,14 @@ private fun GuideBody(
         TimeHeader(w.from, w.to, grid.halfHourWidth, scroll)
         Box(Modifier.weight(1f)) {
             if (w.rows.isEmpty()) {
-                Text(
-                    if (onlyFavorites) "No favorites yet. Press OK on a channel in the Guide to add a favorite." else "No channels yet.",
-                    style = ClickarrTextStyles.Secondary,
-                    color = ClickarrColors.TextSecondary,
-                    modifier = Modifier.padding(24.dp),
-                )
+                emptyGuideMessage(filter)?.let { message ->
+                    Text(
+                        message,
+                        style = ClickarrTextStyles.Secondary,
+                        color = ClickarrColors.TextSecondary,
+                        modifier = Modifier.padding(24.dp),
+                    )
+                }
             }
             LazyColumn(state = grid.listState, modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(w.rows, key = { _, r -> r.channel.id.value }) { rowIndex, row ->
@@ -213,7 +229,7 @@ private fun GuideBody(
                         rowIndex = rowIndex,
                         grid = grid,
                         isCurrent = row.channel.id.value == w.currentChannelId,
-                        isFavorite = row.channel.id.value in w.favorites,
+                        badge = channelBadge(row.channel.id.value in w.favorites, filter),
                         actions = actions,
                         onEnter = onEnter,
                     )
@@ -390,7 +406,7 @@ private fun GuideRow(
     rowIndex: Int,
     grid: GuideGrid,
     isCurrent: Boolean,
-    isFavorite: Boolean,
+    badge: ChannelBadge,
     actions: GuideActions,
     onEnter: () -> Unit,
 ) {
@@ -411,14 +427,14 @@ private fun GuideRow(
         ChannelCell(
             channel = row.channel,
             isCurrent = isCurrent,
-            isFavorite = isFavorite,
+            badge = badge,
             modifier = Modifier.focusProperties {
                 leaveUp?.let { up = it }
                 grid.exitFocus?.let { left = it }
             },
             onEnter = onEnter,
             onRowFocused = { scope.launch { grid.listState.ensureRowVisible(rowIndex) } },
-            onToggleFavorite = { actions.onToggleFavorite(row.channel) },
+            onToggleChannel = { actions.onToggleChannel(row.channel) },
         )
         Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { scroll.viewportSize = it.width }) {
             Layout(
@@ -481,16 +497,16 @@ private fun GuideRow(
     }
 }
 
-/** Number, name, glyph, and a star. OK on the cell toggles the channel as a favorite (the Favorites tab). */
+/** Number, name, glyph, and a star. OK toggles the favorite, or removes the channel from the open group. */
 @Composable
 private fun ChannelCell(
     channel: Channel,
     isCurrent: Boolean,
-    isFavorite: Boolean,
+    badge: ChannelBadge,
     modifier: Modifier,
     onEnter: () -> Unit,
     onRowFocused: () -> Unit,
-    onToggleFavorite: () -> Unit,
+    onToggleChannel: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Row(
@@ -511,7 +527,7 @@ private fun ChannelCell(
             }
             .onKeyEvent { e ->
                 val select = e.type == KeyEventType.KeyDown && (e.key == Key.DirectionCenter || e.key == Key.Enter)
-                if (select) onToggleFavorite()
+                if (select) onToggleChannel()
                 select
             }
             .focusable(interactionSource = interaction)
@@ -529,12 +545,10 @@ private fun ChannelCell(
         )
         (channel.icon as? ChannelIcon.Glyph)?.let { GlyphIcon(it.name, 28.dp, Modifier.padding(start = 8.dp)) }
         Text(
-            if (isFavorite) "★" else "☆",
+            if (badge.favorite) "★" else "☆",
             style = ClickarrTextStyles.RowTitle,
-            color = if (isFavorite) ClickarrColors.AccentGlow else ClickarrColors.TextMuted,
-            modifier = Modifier.padding(start = 8.dp).semantics {
-                contentDescription = if (isFavorite) "Favorite. Press OK to remove." else "Not a favorite. Press OK to add."
-            },
+            color = if (badge.favorite) ClickarrColors.AccentGlow else ClickarrColors.TextMuted,
+            modifier = Modifier.padding(start = 8.dp).semantics { contentDescription = badge.okDescription },
         )
     }
 }
@@ -683,6 +697,35 @@ private fun LazyListState.isRowFullyVisible(index: Int): Boolean {
     val info = layoutInfo
     val item = info.visibleItemsInfo.find { it.index == index } ?: return false
     return item.offset >= info.viewportStartOffset && item.offset + item.size <= info.viewportEndOffset
+}
+
+private fun filteredRows(window: GuideViewModel.Window, filter: GuideFilter): List<GuideViewModel.Row> = when (filter) {
+    GuideFilter.All -> window.rows
+    GuideFilter.Favorites -> window.rows.filter { it.channel.id.value in window.favorites }
+    is GuideFilter.Group -> {
+        val group = window.groups.firstOrNull { it.id == filter.id }
+        if (group == null) emptyList() else window.rows.filter { it.channel.id in group.channelIds }
+    }
+}
+
+private fun emptyGuideMessage(filter: GuideFilter): String? = when (filter) {
+    GuideFilter.Favorites -> "No favorites yet. Press OK on a channel in the Guide to add a favorite."
+    is GuideFilter.Group -> filter.name.takeIf { it.isNotEmpty() }?.let { name ->
+        "No channels in $name yet. Add channels under Settings, Channels, Channel groups."
+    }
+    GuideFilter.All -> "No channels yet."
+}
+
+/** The star still means favorite. On a group, OK removes the channel, so the spoken hint says that. */
+private class ChannelBadge(val favorite: Boolean, val okDescription: String)
+
+private fun channelBadge(favorite: Boolean, filter: GuideFilter): ChannelBadge {
+    val description = when (filter) {
+        is GuideFilter.Group -> "In this group. Press OK to remove."
+        GuideFilter.All, GuideFilter.Favorites ->
+            if (favorite) "Favorite. Press OK to remove." else "Not a favorite. Press OK to add."
+    }
+    return ChannelBadge(favorite, description)
 }
 
 /**

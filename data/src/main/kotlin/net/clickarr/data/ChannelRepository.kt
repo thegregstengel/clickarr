@@ -146,6 +146,8 @@ class ChannelRepository @Inject constructor(
         if (routed(Command.DeleteChannel(id))) return
         db.channels().delete(id.value)
         db.lineups().orphanIds().forEach { db.lineups().delete(it) }
+        db.favorites().remove(FavoriteEntity(id.value))
+        db.channelGroups().deleteMembersForChannel(id.value)
     }
 
     /** Persist a new order for every non-holiday channel. Holiday channels are unchanged. */

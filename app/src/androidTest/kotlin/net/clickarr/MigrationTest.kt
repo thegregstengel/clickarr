@@ -28,7 +28,11 @@ class MigrationTest {
         FrameworkSQLiteOpenHelperFactory(),
     )
 
-    private val migrations = arrayOf(ClickarrDatabase.MIGRATION_4_5, ClickarrDatabase.MIGRATION_5_6)
+    private val migrations = arrayOf(
+        ClickarrDatabase.MIGRATION_4_5,
+        ClickarrDatabase.MIGRATION_5_6,
+        ClickarrDatabase.MIGRATION_6_7,
+    )
 
     @Test
     fun releaseSchema4KeepsServerAndChannelsThroughToCurrent() {
@@ -55,9 +59,35 @@ class MigrationTest {
         helper.createDatabase(DB2, 5).use { db ->
             db.insert("channel", SQLiteDatabase.CONFLICT_FAIL, channel("xmas", 100).apply { put("season", "CHRISTMAS") })
         }
-        helper.runMigrationsAndValidate(DB2, CURRENT, true, ClickarrDatabase.MIGRATION_5_6).use { db ->
+        // Shared channel numbers arrived in schema 6, so this case stops there.
+        helper.runMigrationsAndValidate(DB2, 6, true, ClickarrDatabase.MIGRATION_5_6).use { db ->
             db.insert("channel", SQLiteDatabase.CONFLICT_FAIL, channel("spooky", 100).apply { put("season", "HALLOWEEN") })
             db.query("SELECT COUNT(*) FROM channel WHERE number = 100").use { it.moveToFirst(); assertEquals(2, it.getInt(0)) }
+        }
+    }
+
+    @Test
+    fun schema7AddsChannelGroupTables() {
+        helper.createDatabase(DB3, 6).close()
+        helper.runMigrationsAndValidate(DB3, CURRENT, true, ClickarrDatabase.MIGRATION_6_7).use { db ->
+            db.insert("channel_group", SQLiteDatabase.CONFLICT_FAIL, ContentValues().apply {
+                put("id", "g1")
+                put("name", "Comedy")
+                put("position", 0)
+            })
+            db.insert("channel_group_member", SQLiteDatabase.CONFLICT_FAIL, ContentValues().apply {
+                put("groupId", "g1")
+                put("channelId", "c1")
+            })
+            db.query("SELECT name, position FROM channel_group WHERE id = 'g1'").use {
+                it.moveToFirst()
+                assertEquals("Comedy", it.getString(0))
+                assertEquals(0, it.getInt(1))
+            }
+            db.query("SELECT channelId FROM channel_group_member WHERE groupId = 'g1'").use {
+                it.moveToFirst()
+                assertEquals("c1", it.getString(0))
+            }
         }
     }
 
@@ -86,6 +116,7 @@ class MigrationTest {
     private companion object {
         const val DB = "migration-test.db"
         const val DB2 = "migration-test-2.db"
-        const val CURRENT = 6
+        const val DB3 = "migration-test-3.db"
+        const val CURRENT = 7
     }
 }
