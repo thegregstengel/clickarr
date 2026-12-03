@@ -18,6 +18,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
@@ -50,7 +52,7 @@ import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrTextStyles
 import net.clickarr.ui.design.GlyphIcon
 
-/** Settings, Channels: create, holiday, suggest, refresh, and the channel list with reorder/delete. */
+/** Settings, Channels: create, holiday, suggest, refresh, channel groups, and the channel list. */
 @Composable
 internal fun ChannelsPane(
     vm: SettingsViewModel,
@@ -58,6 +60,28 @@ internal fun ChannelsPane(
     park: FocusPark,
     /** Restored after Back from Custom channel / editor so focus does not fall to the Guide tab. */
     entryFocus: FocusRequester = remember { FocusRequester() },
+) {
+    var managingGroups by remember { mutableStateOf(false) }
+    var restoreToken by remember { mutableIntStateOf(0) }
+    if (managingGroups) {
+        ChannelGroupsPane(onBack = {
+            restoreToken += 1
+            managingGroups = false
+        })
+    } else {
+        ChannelEditor(vm, actions, park, entryFocus, restoreToken) { managingGroups = true }
+    }
+}
+
+/** Channel list, favorites, and the entrance to channel groups. */
+@Composable
+private fun ChannelEditor(
+    vm: SettingsViewModel,
+    actions: SettingsActions,
+    park: FocusPark,
+    entryFocus: FocusRequester,
+    restoreToken: Int,
+    onManageGroups: () -> Unit,
 ) {
     val list by vm.channelList.collectAsState()
     val favorites by vm.favorites.collectAsState()
@@ -92,6 +116,14 @@ internal fun ChannelsPane(
         Chip("Hide", selected = !favoritesTab) { vm.setFavoritesTab(false) }
     }
     Caption("Hide takes Favorites out of the top row. Stars in the guide still work, for whenever you want it back.")
+    val groups by hiltViewModel<ChannelGroupsViewModel>().groups.collectAsState()
+    val groupsFocus = remember { FocusRequester() }
+    LaunchedEffect(restoreToken) {
+        if (restoreToken > 0) runCatching { groupsFocus.requestFocus() }
+    }
+    val groupLabel = if (groups.isEmpty()) "Channel groups" else "Channel groups (${groups.size})"
+    Button(onClick = onManageGroups, modifier = Modifier.focusRequester(groupsFocus)) { Text(groupLabel) }
+    Caption("Create mood views such as Kids or 90s for the top bar.")
     if (list.isEmpty()) {
         Caption("No channels yet. Create one from a show, a whole library, a collection, or a playlist.")
     }

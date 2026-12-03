@@ -155,5 +155,16 @@ data class HouseholdServerEntity(
 @Entity(tableName = "favorite")
 data class FavoriteEntity(@PrimaryKey val channelId: String)
 
+/** Display order is [position], ascending. */
+@Entity(tableName = "channel_group")
+data class ChannelGroupEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val position: Int,
+)
+
+@Entity(tableName = "channel_group_member", primaryKeys = ["groupId", "channelId"])
+data class ChannelGroupMemberEntity(val groupId: String, val channelId: String)
+
 @Entity(tableName = "sync_state")
 data class SyncStateEntity(@PrimaryKey val key: String, val value: String)
