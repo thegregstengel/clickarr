@@ -38,10 +38,13 @@ import net.clickarr.provider.api.StreamDelivery
  *  - at `airing.end` it advances to the next airing on the same channel (10.3)
  *  - a file that ends early shows filler until the slot ends; a file that is unavailable shows
  *    an unavailable card until the slot ends (10.3, 15.4)
- *  - every [driftInterval] it compares player position to the schedule and re-seeks if off by
- *    more than [driftTolerance] (10.1)
+ *  - every [driftInterval] it compares player position to the schedule and re-seeks direct play
+ *    that is still on the live edge when it is off by more than [driftTolerance] (10.1)
+ *  - pause holds the current program. Resume continues from that position. Once the hold exceeds
+ *    [driftTolerance], playback is behind live: drift correction stays off, and the slot end does
+ *    not cut the program off. Jump to live reloads the channel at the schedule position.
  *  - rapid channel changes are debounced so intermediate channels never start loading (10.2)
- *  - returning to a channel never resumes; it always recomputes (10.4)
+ *  - returning to a channel never resumes a previous offset; it always recomputes (10.4)
  *
  * No Android here. The clock and player are injected so tests run on virtual time.
  */
@@ -73,6 +76,23 @@ class TuneController(
     private var reconnects = 0
     private var lastDrop: Instant? = null
 
+    /** Wall-clock instant of the current pause, or null while playing. */
+    private var pausedAt: Instant? = null
+
+    /** Time spent paused since the last tune, retune, stop, or jump to live. */
+    private var accumulatedPause = Duration.ZERO
+
+    /** Set when [pause] arrives during debounce or loading so the incoming session stays paused. */
+    private var pausePending = false
+
+    /**
+     * Schedule offset the current engine timeline represents, and the engine position that lines up with it.
+     * Direct play seeks to the offset, so both are equal. HLS starts the player at [PlaybackSource.startAt]
+     * (often zero) while the server timeline began at the schedule offset.
+     */
+    private var scheduleOrigin = Duration.ZERO
+    private var engineOrigin = Duration.ZERO
+
     init {
         scope.launch {
             engine.events.collect { event ->
@@ -97,38 +117,126 @@ class TuneController(
 
     /** Change channel. Calls arriving within [debounce] of each other only act on the last one. */
     fun tune(channel: Channel) {
-        _state.update { it.copy(channel = channel, airing = null, next = null, status = TuneStatus.Loading, delivery = null) }
+        // Stop the previous program before clearing behind-live, or a slot boundary can still advance it.
         tuneJob?.cancel()
+        sessionJob?.cancel()
+        clearHold()
+        _state.update {
+            it.copy(
+                channel = channel,
+                airing = null,
+                next = null,
+                status = TuneStatus.Loading,
+                position = Duration.ZERO,
+                delivery = null,
+                behindLive = false,
+            )
+        }
         tuneJob = scope.launch {
             delay(debounce)
             startSession(channel)
         }
     }
 
-    /** Recompute the live position for the current channel, for example after a pause or on resume. */
+    /** Recompute the live position for the current channel, for example after returning to the player. */
     fun retune() {
         val channel = _state.value.channel ?: return
         tuneJob?.cancel()
+        sessionJob?.cancel()
+        clearHold()
+        // Drop the held program before the reload so a stale Ended event cannot advance the old slot.
+        _state.update {
+            it.copy(
+                airing = null,
+                next = null,
+                status = TuneStatus.Loading,
+                position = Duration.ZERO,
+                delivery = null,
+                behindLive = false,
+            )
+        }
         tuneJob = scope.launch { startSession(channel) }
     }
 
     fun stop() {
         tuneJob?.cancel()
         sessionJob?.cancel()
+        clearHold()
         releaseCurrent()
         engine.stop()
         _state.update { TuneState(channel = it.channel) }
     }
 
-    /** Pausing is allowed; resuming goes back to the live position rather than where it was paused (10.6). */
+    /**
+     * Hold the current program. The session and media item stay loaded.
+     * Ignored unless a program is playing or still loading.
+     */
     fun pause() {
+        val s = _state.value
+        if (s.status != TuneStatus.Playing && s.status != TuneStatus.Loading) return
+        if (s.status == TuneStatus.Loading) pausePending = true
+        val enginePos = engine.position()
+        val position = enginePos?.let { (scheduleOrigin + (it - engineOrigin)).coerceAtLeast(Duration.ZERO) } ?: s.position
+        pausedAt = clock.now()
         engine.pause()
-        _state.update { it.copy(status = TuneStatus.Paused) }
+        _state.update {
+            it.copy(
+                status = TuneStatus.Paused,
+                position = position,
+                behindLive = s.behindLive || accumulatedPause > driftTolerance,
+            )
+        }
     }
 
-    fun resume() = retune()
+    /**
+     * Continue from the held position. A hold longer than [driftTolerance], any positive HLS pause
+     * (since HLS cannot seek forward to catch up), or direct-play drift past tolerance is behind live.
+     * Any other status tunes the channel live again.
+     */
+    fun resume() {
+        val s = _state.value
+        val airing = s.airing
+        if (s.status != TuneStatus.Paused || airing == null || s.channel == null) {
+            retune()
+            return
+        }
+        pausePending = false
+        val now = clock.now()
+        accumulatedPause += pausedAt?.let { now - it } ?: Duration.ZERO
+        pausedAt = null
+        val enginePos = engine.position()
+        val held = enginePos?.let { (scheduleOrigin + (it - engineOrigin)).coerceAtLeast(Duration.ZERO) } ?: s.position
+        val comparable = enginePos?.takeIf { it > Duration.ZERO } ?: s.position
+        val hlsBehind = currentSource is PlaybackSource.Hls && accumulatedPause > Duration.ZERO
+        val scheduleBehind = currentSource !is PlaybackSource.Hls && now - airing.start - comparable > driftTolerance
+        val behind = accumulatedPause > driftTolerance || hlsBehind || scheduleBehind
+        _state.update { it.copy(status = TuneStatus.Playing, position = held, behindLive = behind) }
+        engine.play()
+    }
+
+    /** Drop the hold and reload the current channel at the live schedule position. */
+    fun jumpToLive() {
+        val channel = _state.value.channel
+        tuneJob?.cancel()
+        sessionJob?.cancel()
+        clearHold()
+        if (channel != null) {
+            _state.update {
+                it.copy(
+                    airing = null,
+                    next = null,
+                    status = TuneStatus.Loading,
+                    position = Duration.ZERO,
+                    delivery = null,
+                    behindLive = false,
+                )
+            }
+        }
+        retune()
+    }
 
     private suspend fun startSession(channel: Channel) {
+        if (!pausePending) clearHold()
         sessionJob?.cancel()
         releaseCurrent()
         val lineup = lineups(channel.lineup)
@@ -152,14 +260,16 @@ class TuneController(
         while (airing != null) {
             val current = airing
             val next = strategy.next(channel, lineup, current)
+            val initialStatus = if (pausePending) TuneStatus.Paused else TuneStatus.Loading
             _state.update {
                 it.copy(
                     channel = channel,
                     airing = current,
                     next = next,
-                    status = TuneStatus.Loading,
+                    status = initialStatus,
                     position = Duration.ZERO,
                     delivery = null,
+                    behindLive = false,
                 )
             }
             val now = clock.now()
@@ -183,11 +293,22 @@ class TuneController(
         _state.update { it.copy(status = TuneStatus.Unavailable("End of schedule")) }
     }
 
+    /**
+     * Wait until the slot ends. Paused or behind-live playback is not cut off at [Airing.end]:
+     * the loop keeps ticking until jump to live, a channel change, or a fresh session cancels it,
+     * or until the file ends while playing and the slot is still open.
+     */
     private suspend fun waitForBoundary(airing: Airing) {
         while (true) {
-            val remaining = airing.end - clock.now()
-            if (remaining <= Duration.ZERO) return
-            delay(minOf(remaining, driftInterval))
+            val s = _state.value
+            val holding = s.status == TuneStatus.Paused || s.behindLive
+            if (!holding) {
+                val remaining = airing.end - clock.now()
+                if (remaining <= Duration.ZERO) return
+                delay(minOf(remaining, driftInterval))
+            } else {
+                delay(driftInterval)
+            }
             checkDrift(airing)
         }
     }
@@ -216,10 +337,17 @@ class TuneController(
             is Outcome.Success -> {
                 currentSource = source.value
                 currentProvider = provider
+                scheduleOrigin = offset
+                engineOrigin = source.value.startAt
                 _state.update { it.copy(delivery = source.value.delivery) }
                 engine.load(source.value)
                 syncCaptions(cap)
-                engine.play()
+                if (pausePending || _state.value.status == TuneStatus.Paused) {
+                    engine.pause()
+                    if (pausedAt == null) pausedAt = clock.now()
+                } else {
+                    engine.play()
+                }
                 Outcome.Success(Unit)
             }
             is Outcome.Failure -> {
@@ -239,14 +367,23 @@ class TuneController(
 
     private fun checkDrift(airing: Airing) {
         val s = _state.value
+        if (s.status == TuneStatus.Paused) {
+            val started = pausedAt
+            val elapsed = if (started != null) accumulatedPause + (clock.now() - started) else accumulatedPause
+            if (started != null && !s.behindLive && elapsed > driftTolerance) {
+                _state.update { it.copy(behindLive = true) }
+            }
+            return
+        }
         if (s.status != TuneStatus.Playing) return
+        val enginePos = engine.position() ?: return
+        val shown = (scheduleOrigin + (enginePos - engineOrigin)).coerceAtLeast(Duration.ZERO)
+        _state.update { it.copy(position = shown) }
+        // Behind live keeps the held program. A transcode also cannot be seeked: its position is relative
+        // to the server timeline. Only direct play that is still on the live edge is corrected in place.
+        if (s.behindLive || currentSource is PlaybackSource.Hls) return
         val expected = clock.now() - airing.start
-        val actual = engine.position() ?: return
-        _state.update { it.copy(position = actual) }
-        // A transcode carries its offset server-side, so the player's own position is relative to the
-        // transcode start and cannot be compared to the schedule. Direct play can be corrected in place.
-        if (currentSource is PlaybackSource.Hls) return
-        val delta = expected - actual
+        val delta = expected - enginePos
         if (delta.absoluteValue > driftTolerance) {
             Log.i(TAG) { "drift ${delta.inWholeSeconds}s on ${airing.entry.title}, re-seeking" }
             engine.seekTo(expected)
@@ -255,8 +392,21 @@ class TuneController(
 
     private fun onEndedEarly() {
         val s = _state.value
+        val airing = s.airing
+        val channel = s.channel
         if (s.status != TuneStatus.Playing && s.status != TuneStatus.Loading) return
-        _state.update { it.copy(status = TuneStatus.Filler) }
+        if (airing == null || channel == null) return
+        if (s.behindLive && clock.now() >= airing.end) {
+            // The held program finished after its slot. Tune to whatever is live now.
+            tuneJob?.cancel()
+            tuneJob = scope.launch {
+                val fresh = latestChannel(channel.id) ?: channel
+                startSession(fresh)
+            }
+            return
+        }
+        clearHold()
+        _state.update { it.copy(status = TuneStatus.Filler, behindLive = false) }
     }
 
     /**
@@ -266,26 +416,51 @@ class TuneController(
      */
     private fun onPlayerError(error: PlayerEvent.Error) {
         val s = _state.value
+        // A paused program does not reconnect in the background. A fatal error still ends the slot.
+        if (s.status == TuneStatus.Paused && error.recoverable) return
         val channel = s.channel
-        val now = clock.now()
-        val onAir = (s.status == TuneStatus.Playing || s.status == TuneStatus.Loading) && s.airing?.let { now < it.contentEnd } == true
-        if (error.recoverable && onAir && channel != null) {
-            if (lastDrop?.let { now - it > reconnectWindow } != false) reconnects = 0
-            lastDrop = now
-            if (reconnects < MAX_RECONNECTS) {
-                reconnects++
-                Log.w(TAG) { "player error: ${error.message}, reconnecting ($reconnects of $MAX_RECONNECTS)" }
-                _state.update { it.copy(status = TuneStatus.Loading) }
-                tuneJob?.cancel()
-                tuneJob = scope.launch {
-                    delay(RECONNECT_DELAY * reconnects)
-                    startSession(channel)
-                }
-                return
+        if (channel != null && shouldReconnect(error, s)) {
+            Log.w(TAG) { "player error: ${error.message}, reconnecting ($reconnects of $MAX_RECONNECTS)" }
+            _state.update { it.copy(status = TuneStatus.Loading) }
+            tuneJob?.cancel()
+            tuneJob = scope.launch {
+                delay(RECONNECT_DELAY * reconnects)
+                if (_state.value.status == TuneStatus.Paused) return@launch
+                startSession(channel)
             }
+            return
         }
+        clearHold()
         Log.w(TAG) { "player error: ${error.message}" }
-        _state.update { it.copy(status = TuneStatus.Unavailable(error.message)) }
+        _state.update { it.copy(status = TuneStatus.Unavailable(error.message), behindLive = false) }
+    }
+
+    /**
+     * Whether this drop should reload the channel at the live position.
+     * A transcode is not restarted backward, so behind-live playback, even past the original content end,
+     * is picked up on the schedule.
+     */
+    private fun shouldReconnect(error: PlayerEvent.Error, s: TuneState): Boolean {
+        val playing = s.status == TuneStatus.Playing
+        val loading = s.status == TuneStatus.Loading
+        val now = clock.now()
+        val inSlot = s.airing?.let { now < it.contentEnd } == true
+        val onAir = (playing || loading) && (inSlot || (playing && s.behindLive))
+        if (!error.recoverable || s.channel == null || !onAir) return false
+        if (lastDrop?.let { now - it > reconnectWindow } != false) reconnects = 0
+        lastDrop = now
+        if (reconnects >= MAX_RECONNECTS) return false
+        reconnects++
+        return true
+    }
+
+    /** Forget pause accounting and the engine timeline. The next load records a new origin. */
+    private fun clearHold() {
+        pausedAt = null
+        pausePending = false
+        accumulatedPause = Duration.ZERO
+        scheduleOrigin = Duration.ZERO
+        engineOrigin = Duration.ZERO
     }
 
     private fun releaseCurrent() {
@@ -326,10 +501,18 @@ data class TuneState(
     val airing: Airing? = null,
     val next: Airing? = null,
     val status: TuneStatus = TuneStatus.Idle,
-    /** Last observed player position. Updated on the drift interval, not every frame. */
+    /**
+     * Position within the current program. Updated when playback pauses, resumes, or the drift tick runs,
+     * so the overlay can show progress while paused or behind live. Not updated on every frame.
+     */
     val position: Duration = Duration.ZERO,
     /** How the media server is delivering the active stream (Direct Play, Remux, or Transcode). */
     val delivery: StreamDelivery? = null,
+    /**
+     * True when the viewer is holding a program behind the live edge (pause longer than the drift tolerance,
+     * or direct play that has drifted past it). Drift correction and the slot boundary leave this program alone.
+     */
+    val behindLive: Boolean = false,
 ) {
     /** Where the channel is within the current slot, by the schedule rather than the player. */
     fun slotPosition(now: Instant): Duration? = airing?.let { (now - it.start).coerceIn(Duration.ZERO, it.end - it.start) }

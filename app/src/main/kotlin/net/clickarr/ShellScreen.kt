@@ -47,6 +47,8 @@ import net.clickarr.core.common.AppTime
 import kotlinx.datetime.Instant
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.geometry.Rect
 import net.clickarr.core.model.ChannelId
 import net.clickarr.feature.guide.GuideScreen
 import net.clickarr.feature.settings.SettingsFocus
@@ -59,9 +61,19 @@ import net.clickarr.ui.design.clickarrFocusable
 
 private enum class ShellTab(val label: String) { GUIDE("Guide"), FAVORITES("Favorites"), SETTINGS("Settings") }
 
-/** What the shell asks the app to do. */
+/**
+ * Guide inset signals for the persistent player.
+ * [onTabChanged] is true on Guide and Favorites, and false on Settings.
+ */
+class ShellPlayback(
+    val onTabChanged: (Boolean) -> Unit = {},
+    val liveInsetActive: Boolean = false,
+    val onVideoInsetBounds: (Rect?) -> Unit = {},
+)
+
+/** What the shell asks the app to do. Back passes a null channel to restore whatever is already playing. */
 class ShellCallbacks(
-    val onWatch: () -> Unit,
+    val onWatch: (ChannelId?) -> Unit,
     val onCreateChannel: () -> Unit,
     val onSuggestChannels: () -> Unit,
     val onHolidayChannels: () -> Unit,
@@ -80,6 +92,7 @@ fun ShellScreen(
     initialSection: String?,
     callbacks: ShellCallbacks,
     exitGate: ExitConfirmGate,
+    playback: ShellPlayback = ShellPlayback(),
     viewModel: AppViewModel = hiltViewModel(),
 ) {
     val channelCount by viewModel.channelCount.collectAsState()
@@ -87,10 +100,15 @@ fun ShellScreen(
     // Settings, Channels, Favorites tab: hidden for people with five channels who do not want a second list.
     val showFavorites by viewModel.favoritesTab.collectAsState()
     LaunchedEffect(showFavorites) { if (!showFavorites && tab == ShellTab.FAVORITES) tab = ShellTab.GUIDE }
+    val onGuide = tab == ShellTab.GUIDE || tab == ShellTab.FAVORITES
+    SideEffect {
+        playback.onTabChanged(onGuide)
+        if (!onGuide) playback.onVideoInsetBounds(null)
+    }
     // Do not ask to exit while sleep UI is up (player owns that); here Back is the shell root or player hop.
     BackHandler(enabled = !exitGate.open) {
         exitGate.onRootBack(wouldFinish = channelCount == 0) {
-            if (channelCount > 0) callbacks.onWatch()
+            if (channelCount > 0) callbacks.onWatch(null)
         }
     }
     // Tabs follow focus, but only focus the viewer moved there. When a focused control disappears (a pane swaps
@@ -139,15 +157,19 @@ fun ShellScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 ShellTab.GUIDE -> GuideScreen(
-                    onWatch = callbacks.onWatch,
+                    onWatch = { callbacks.onWatch(it) },
                     takeFocus = !switched,
                     exitFocus = shellFocus.guideTab,
+                    liveInsetActive = playback.liveInsetActive,
+                    onVideoInsetBounds = playback.onVideoInsetBounds,
                 )
                 ShellTab.FAVORITES -> GuideScreen(
-                    onWatch = callbacks.onWatch,
+                    onWatch = { callbacks.onWatch(it) },
                     onlyFavorites = true,
                     takeFocus = !switched,
                     exitFocus = shellFocus.favoritesTab,
+                    liveInsetActive = playback.liveInsetActive,
+                    onVideoInsetBounds = playback.onVideoInsetBounds,
                 )
                 ShellTab.SETTINGS -> SettingsScreen(
                     appVersion = BuildConfig.VERSION_NAME,

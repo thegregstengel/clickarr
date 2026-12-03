@@ -133,7 +133,12 @@ class PlayerViewModel @Inject constructor(
     private val stillWatching =
         sleepPrefs.stillWatchingHours.stateIn(viewModelScope, SharingStarted.Eagerly, SleepPrefs.DEFAULT_STILL_WATCHING_HOURS)
 
-    /** Sleep timer and "Are you still watching?" (Settings, Playback). */
+    /**
+     * Sleep timer and "Are you still watching?" (Settings, Playback).
+     * The timer uses wall-clock time, including while paused or behind live, and stops playback when it fires.
+     * Waking tunes the current channel live. Still-watching idle time counts only while status is Playing
+     * (including behind live) and does not arm while paused.
+     */
     val sleep = SleepGuard(
         scope = viewModelScope,
         nowMs = { deps.clock.now().toEpochMilliseconds() },
@@ -186,6 +191,12 @@ class PlayerViewModel @Inject constructor(
 
     /** OK on the overlay gear: short press opens Audio & video; hold still switches captions. */
     val gearOk = OkKeyGesture(onTap = { streams.open() }, onHold = { toggleCaptions() })
+
+    /** OK on Resume: short press continues the held program; hold still switches captions. */
+    val resumeOk = OkKeyGesture(onTap = { transport(TransportAction.PLAY) }, onHold = { toggleCaptions() })
+
+    /** OK on Jump to Live: short press re-syncs to the schedule; hold still switches captions. */
+    val jumpOk = OkKeyGesture(onTap = { transport(TransportAction.JUMP_TO_LIVE) }, onHold = { toggleCaptions() })
 
     /** The channels in season today; surfing and numbers skip a Christmas channel in July. */
     private val minuteTicks = flow {
@@ -290,8 +301,11 @@ class PlayerViewModel @Inject constructor(
     fun showOverlay() {
         _overlayVisible.value = true
         hideJob?.cancel()
+        // Leave the overlay up while paused so Resume and Jump to Live stay in reach.
+        if (tune.value.status == TuneStatus.Paused) return
         hideJob = viewModelScope.launch {
             delay(overlayTimeoutMs.toLong())
+            if (tune.value.status == TuneStatus.Paused) return@launch
             _overlayVisible.value = false
         }
     }
@@ -314,15 +328,26 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun playPause() {
-        if (engine.isPlaying) controller.pause() else controller.resume()
+    fun transport(action: TransportAction) {
+        when (transportEffect(action, tune.value.status)) {
+            TransportEffect.PAUSE -> controller.pause()
+            TransportEffect.RESUME -> controller.resume()
+            TransportEffect.JUMP_TO_LIVE -> controller.jumpToLive()
+            TransportEffect.NONE -> return
+        }
         showOverlay()
     }
 
     fun onResume() = controller.retune()
 
-    /** Brief pause (another Compose destination on top); the session stays armed. */
-    fun onPause() = engine.pause()
+    /**
+     * Another screen covered the player. Silence any filler theme and pause through the controller so
+     * direct-play drift does not seek while backgrounded. [onResume] tunes back to live.
+     */
+    fun onPause() {
+        promos.release()
+        controller.pause()
+    }
 
     /**
      * Home / background / leaving the player entry. Stop the tune session and promo theme so a later

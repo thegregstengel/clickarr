@@ -1,7 +1,6 @@
 package net.clickarr.feature.player
 
 import androidx.activity.compose.BackHandler
-import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,14 +24,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import net.clickarr.playback.core.TuneState
 import net.clickarr.playback.core.TuneStatus
 import net.clickarr.ui.design.ClickarrMotion
@@ -43,8 +38,10 @@ import net.clickarr.ui.design.ClickarrMotion
  *
  * While a channel plays: Up/Down change channel; Left moves focus toward the Audio & video gear;
  * Right opens the mini-guide (upcoming). From the mini-guide, Left returns toward the gear.
+ *
+ * [showSurface] is false when a persistent surface underneath this screen draws the picture.
+ * [manageLifecycle] is false when that host also owns activity pause, stop, resume, and frame-rate matching.
  */
-@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     onOpenGuide: () -> Unit,
@@ -52,6 +49,8 @@ fun PlayerScreen(
     /** Root Back after mini-guide and overlay are closed: arm double-Back or open the shell. */
     onRootBack: (navigate: () -> Unit) -> Boolean = { navigate -> navigate(); true },
     viewModel: PlayerViewModel = hiltViewModel(),
+    showSurface: Boolean = true,
+    manageLifecycle: Boolean = true,
 ) {
     val tune by viewModel.tune.collectAsState()
     val overlayVisible by viewModel.overlayVisible.collectAsState()
@@ -63,9 +62,9 @@ fun PlayerScreen(
     val sleepState by viewModel.sleep.state.collectAsState()
     val miniGuide by viewModel.miniGuide.collectAsState()
     val streamPanel by viewModel.streams.open.collectAsState()
-    val frameRateMatch by viewModel.frameRateMatch.collectAsState()
-    val videoFrameRate by viewModel.engine.videoFrameRate.collectAsState()
-    MatchDisplayRefreshRate(frameRateMatch, videoFrameRate)
+    PlayerSessionEffects(viewModel, manageLifecycle)
+    val videoShowing = tune.status == TuneStatus.Playing || tune.status == TuneStatus.Paused
+    val backdrop = if (showSurface || !videoShowing) Color.Black else Color.Transparent
     // Back arrives as a key on Fire OS but through the back dispatcher on newer Android (predictive back),
     // so it is handled here rather than in the key map: close the stream panel, mini-guide, then overlay, then leave.
     // Always consume Back: when sleep UI is up, wake/dismiss it. Leaving Back unhandled finishes the Activity
@@ -79,21 +78,49 @@ fun PlayerScreen(
     }
     val parkFocus = remember { FocusRequester() }
     val gearFocus = remember { FocusRequester() }
+    val transportFocus = remember { FocusRequester() }
+    val jumpFocus = remember { FocusRequester() }
     var gearFocused by remember { mutableStateOf(false) }
-    val focusHost = resolvePlayerFocusHost(streamPanel, miniGuide != null, gearFocused, overlayVisible)
-    PlayerLifecycle(viewModel)
-    SyncPlayerFocus(overlayVisible, streamPanel, miniGuide != null, parkFocus, gearFocus) { gearFocused = false }
+    var resumeFocused by remember { mutableStateOf(false) }
+    var jumpFocused by remember { mutableStateOf(false) }
+    val paused = tune.status == TuneStatus.Paused
+    val focusHost = resolvePlayerFocusHost(
+        streamPanel,
+        miniGuide != null,
+        gearFocused,
+        overlayVisible,
+        resumeFocused,
+        jumpFocused,
+    )
+    val focuses = PlayerFocusTargets(parkFocus, gearFocus, transportFocus)
+    SyncPlayerFocus(overlayVisible, streamPanel, miniGuide != null, paused, focuses) {
+        gearFocused = false
+        resumeFocused = false
+        jumpFocused = false
+    }
 
     PlayerSurface(
         viewModel = viewModel,
         focusHost = focusHost,
-        parkFocus = parkFocus,
-        onOpenGuide = onOpenGuide,
-        onFocusGear = {
-            viewModel.closeMiniGuide()
-            viewModel.showOverlay()
-            runCatching { gearFocus.requestFocus() }
-        },
+        focuses = focuses,
+        showSurface = showSurface,
+        backdrop = backdrop,
+        keys = PlayerKeyActions(
+            onOpenGuide = onOpenGuide,
+            onFocusGear = {
+                viewModel.closeMiniGuide()
+                viewModel.showOverlay()
+                runCatching { gearFocus.requestFocus() }
+            },
+            onFocusTransport = {
+                viewModel.showOverlay()
+                runCatching { transportFocus.requestFocus() }
+            },
+            onFocusJump = {
+                viewModel.showOverlay()
+                runCatching { jumpFocus.requestFocus() }
+            },
+        ),
     ) {
         GapLayer(tune, promoState, viewModel.now(), overlayVisible)
         PlayerOverlayLayer(
@@ -103,13 +130,31 @@ fun PlayerScreen(
             digits = digits,
             captionsOn = captionsOn,
             sleepInMinutes = viewModel.sleepInMinutes(),
-            streamGear = StreamGearBinding(gearFocus) { gearFocused = it },
+            controls = OverlayControls(
+                gear = StreamGearBinding(gearFocus) { gearFocused = it },
+                transport = TransportBinding(
+                    primary = transportFocus,
+                    jump = jumpFocus,
+                    onResumeFocused = { resumeFocused = it },
+                    onJumpFocused = { jumpFocused = it },
+                ),
+            ),
         )
         if (streamPanel) StreamOptionsPanel(viewModel.streams, globalCaptions = globalCaptions, onDismiss = viewModel.streams::close)
         TopLayers(notice, sleepState)
         if (digits.isNotEmpty() && !overlayVisible) DigitBadge(digits)
         miniGuide?.let { MiniGuide(it, now = viewModel.now(), modifier = Modifier.align(Alignment.BottomCenter)) }
     }
+}
+
+/** Frame-rate matching and activity lifecycle, when this screen owns the player session. */
+@Composable
+private fun PlayerSessionEffects(viewModel: PlayerViewModel, enabled: Boolean) {
+    if (!enabled) return
+    val frameRateMatch by viewModel.frameRateMatch.collectAsState()
+    val videoFrameRate by viewModel.engine.videoFrameRate.collectAsState()
+    MatchDisplayRefreshRate(frameRateMatch, videoFrameRate)
+    PlayerLifecycle(viewModel)
 }
 
 @Composable
@@ -135,56 +180,56 @@ private fun SyncPlayerFocus(
     overlayVisible: Boolean,
     streamPanel: Boolean,
     miniGuideOpen: Boolean,
-    parkFocus: FocusRequester,
-    gearFocus: FocusRequester,
+    paused: Boolean,
+    focuses: PlayerFocusTargets,
     onPark: () -> Unit,
 ) {
-    LaunchedEffect(Unit) { parkFocus.requestFocus() }
-    LaunchedEffect(overlayVisible, streamPanel, miniGuideOpen) {
+    LaunchedEffect(Unit) { focuses.park.requestFocus() }
+    LaunchedEffect(overlayVisible, streamPanel, miniGuideOpen, paused) {
         when {
             streamPanel -> Unit
-            miniGuideOpen -> runCatching { parkFocus.requestFocus() }
-            overlayVisible -> runCatching { gearFocus.requestFocus() }
+            miniGuideOpen -> runCatching { focuses.park.requestFocus() }
+            overlayVisible && paused -> runCatching { focuses.transport.requestFocus() }
+            overlayVisible -> runCatching { focuses.gear.requestFocus() }
             else -> {
                 onPark()
-                runCatching { parkFocus.requestFocus() }
+                runCatching { focuses.park.requestFocus() }
             }
         }
     }
 }
 
-@OptIn(UnstableApi::class)
 @Composable
 private fun PlayerSurface(
     viewModel: PlayerViewModel,
     focusHost: PlayerFocusHost,
-    parkFocus: FocusRequester,
-    onOpenGuide: () -> Unit,
-    onFocusGear: () -> Unit,
+    focuses: PlayerFocusTargets,
+    showSurface: Boolean,
+    backdrop: Color,
+    keys: PlayerKeyActions,
     content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
-            .focusRequester(parkFocus)
+            .background(backdrop)
+            .focusRequester(focuses.park)
             .focusable()
-            .onPreviewKeyEvent { event -> playerKey(event, viewModel, focusHost, onOpenGuide, onFocusGear) },
-    ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = viewModel.engine.player
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    keepScreenOn = true
-                    subtitleView?.applyClickarrStyle()
-                }
+            .onPreviewKeyEvent { event ->
+                playerKey(
+                    event,
+                    viewModel,
+                    focusHost,
+                    keys.onOpenGuide,
+                    keys.onFocusGear,
+                    keys.onFocusTransport,
+                    keys.onFocusJump,
+                )
             },
-            // Bounce screensaver needs the panel awake; the TV may still blank under its own display-sleep settings.
-            update = { view -> view.keepScreenOn = true },
-            modifier = Modifier.fillMaxSize(),
-        )
+    ) {
+        if (showSurface) {
+            PlayerVideoSurface(viewModel.engine, showSubtitles = true, modifier = Modifier.fillMaxSize())
+        }
         content()
     }
 }
@@ -197,7 +242,7 @@ private fun PlayerOverlayLayer(
     digits: String,
     captionsOn: Boolean,
     sleepInMinutes: Long?,
-    streamGear: StreamGearBinding,
+    controls: OverlayControls,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -210,7 +255,8 @@ private fun PlayerOverlayLayer(
             digits = digits,
             captionsOn = captionsOn,
             sleepInMinutes = sleepInMinutes,
-            streamGear = streamGear,
+            streamGear = controls.gear,
+            transport = controls.transport,
         )
     }
 }

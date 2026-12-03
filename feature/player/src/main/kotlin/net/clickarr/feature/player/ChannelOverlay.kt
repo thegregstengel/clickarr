@@ -3,10 +3,12 @@ package net.clickarr.feature.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +55,7 @@ fun ChannelOverlay(
     captionsOn: Boolean = false,
     sleepInMinutes: Long? = null,
     streamGear: StreamGearBinding? = null,
+    transport: TransportBinding? = null,
 ) {
     val channel = state.channel ?: return
     val airing = state.airing
@@ -74,28 +78,52 @@ fun ChannelOverlay(
             Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(ClickarrDimens.SafeArea),
             verticalAlignment = Alignment.Bottom,
         ) {
+            val showTransport = transport != null && (state.status == TuneStatus.Paused || state.behindLive)
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChannelBadge(if (digits.isNotEmpty()) digits else channel.number.toString(), highlight = digits.isNotEmpty())
-                streamGear?.let { StreamGear(it) }
+                streamGear?.let { StreamGear(it, if (showTransport) transport?.primary else null) }
             }
             Spacer(Modifier.width(20.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(channel.name.uppercase(), style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextSecondary)
-                    state.delivery?.let { DeliveryBadge(it) }
-                }
-                val headline = airing?.entry?.title ?: if (state.status == TuneStatus.Loading) "Tuning…" else "Nothing scheduled"
-                Text(headline, style = ClickarrTextStyles.ProgramTitle, maxLines = 1)
-                airing?.entry?.subtitle?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary) }
-                if (airing != null) {
-                    Text(slotRange(airing), style = ClickarrTextStyles.Secondary.tabular(), color = ClickarrColors.TextSecondary)
-                    Spacer(Modifier.height(4.dp))
-                    ProgressRow(airing, now)
-                }
-            }
+            NowPlayingColumn(state, now, showTransport, transport, streamGear?.focus)
             state.next?.let { UpNextCard(it) }
         }
     }
+}
+
+@Composable
+private fun RowScope.NowPlayingColumn(
+    state: TuneState,
+    now: Instant,
+    showTransport: Boolean,
+    transport: TransportBinding?,
+    gearFocus: FocusRequester?,
+) {
+    val airing = state.airing
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val name = state.channel?.name.orEmpty().uppercase()
+            Text(name, style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextSecondary)
+            state.delivery?.let { DeliveryBadge(it) }
+            behindLiveLabel(state, now)?.let { StatusPill(it) }
+        }
+        Text(programHeadline(airing, state.status), style = ClickarrTextStyles.ProgramTitle, maxLines = 1)
+        airing?.entry?.subtitle?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary) }
+        if (airing != null) {
+            Text(slotRange(airing), style = ClickarrTextStyles.Secondary.tabular(), color = ClickarrColors.TextSecondary)
+            Spacer(Modifier.height(4.dp))
+            ProgressRow(state, now)
+            if (showTransport && transport != null) {
+                Spacer(Modifier.height(8.dp))
+                TransportActions(state, transport, gearFocus)
+            }
+        }
+    }
+}
+
+private fun programHeadline(airing: Airing?, status: TuneStatus): String = when {
+    airing != null -> airing.entry.title
+    status == TuneStatus.Loading -> "Tuning…"
+    else -> "Nothing scheduled"
 }
 
 /**
@@ -103,15 +131,16 @@ fun ChannelOverlay(
  * [PlayerViewModel.gearOk] while this has focus so hold-OK captions still work.
  */
 @Composable
-private fun StreamGear(gear: StreamGearBinding) {
+private fun StreamGear(gear: StreamGearBinding, transportFocus: FocusRequester?) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .focusRequester(gear.focus)
             .onFocusChanged { gear.onFocused(it.isFocused) }
             .focusProperties {
-                // Stay on the gear for Left; Right is handled as mini-guide in player keys.
+                // Stay on the gear for Left. Right moves to transport when that row is showing.
                 left = FocusRequester.Cancel
+                if (transportFocus != null) right = transportFocus
             }
             .clickarrFocusable(interaction, radius = ClickarrDimens.RadiusBadge, idleColor = Color.Transparent)
             .focusable(interactionSource = interaction)
@@ -143,10 +172,11 @@ private fun ChannelBadge(text: String, highlight: Boolean) {
 }
 
 @Composable
-private fun ProgressRow(airing: Airing, now: Instant) {
+private fun ProgressRow(state: TuneState, now: Instant) {
+    val airing = state.airing ?: return
     val slot = airing.end - airing.start
-    val pos = (now - airing.start).coerceIn(Duration.ZERO, slot)
-    val fraction = if (slot.inWholeMilliseconds == 0L) 0f else (pos.inWholeMilliseconds.toFloat() / slot.inWholeMilliseconds)
+    val pos = overlayPosition(state, now)
+    val fraction = overlayProgress(state, now)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.width(560.dp)) {
         Box(Modifier.weight(1f).height(6.dp).background(ClickarrColors.TextMuted.copy(alpha = 0.6f), RoundedCornerShape(3.dp))) {
             Box(Modifier.fillMaxWidth(fraction).height(6.dp).background(ClickarrColors.AccentGlow, RoundedCornerShape(3.dp)))
@@ -185,6 +215,60 @@ private fun CaptionHint(on: Boolean) {
         )
         Text(if (on) "Hold OK to turn captions off" else "Hold OK for captions", style = ClickarrTextStyles.Caption)
     }
+}
+
+/** Pause or behind-live state, next to the channel name while the overlay is up. */
+@Composable
+private fun StatusPill(label: String) {
+    Text(
+        label,
+        style = ClickarrTextStyles.Caption,
+        color = Color.White,
+        modifier = Modifier
+            .background(ClickarrColors.AccentPrimary, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+/** Resume while paused, and Jump to Live while paused or behind live. */
+@Composable
+private fun TransportActions(state: TuneState, transport: TransportBinding, gearFocus: FocusRequester?) {
+    val paused = state.status == TuneStatus.Paused
+    val left = gearFocus ?: FocusRequester.Cancel
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (paused) {
+            TransportButton("Resume", transport.primary, left, transport.onResumeFocused)
+            TransportButton("Jump to Live", transport.jump, transport.primary, transport.onJumpFocused)
+        } else {
+            TransportButton("Jump to Live", transport.primary, left, transport.onJumpFocused)
+        }
+    }
+}
+
+@Composable
+private fun TransportButton(
+    label: String,
+    requester: FocusRequester,
+    left: FocusRequester,
+    onFocused: (Boolean) -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Text(
+        label,
+        style = ClickarrTextStyles.RowTitle,
+        color = if (focused) Color.White else ClickarrColors.TextPrimary,
+        modifier = Modifier
+            .focusRequester(requester)
+            .onFocusChanged { onFocused(it.isFocused) }
+            .focusProperties {
+                this.left = left
+                right = FocusRequester.Cancel
+            }
+            .clickarrFocusable(interaction, radius = ClickarrDimens.RadiusBadge, idleColor = ClickarrColors.BgSurface)
+            .focusable(interactionSource = interaction)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    )
 }
 
 /** Subtle stream-delivery pill next to the channel name while the overlay is visible. */
