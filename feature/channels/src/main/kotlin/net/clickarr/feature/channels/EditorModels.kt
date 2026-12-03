@@ -35,16 +35,17 @@ data class LibraryTitle(
     val network: String? = null,
 )
 
-/** Sub-screen on the Library picker: main list, or a filter multi-select. */
-enum class LibraryPane { MAIN, GENRES, DECADES, RATINGS }
+/** Sub-screen on the Library picker: the title list, or a filter pane with Apply. */
+enum class LibraryPane { MAIN, GENRES, DECADES, RATINGS, YEARS, EXCLUDE_COLLECTIONS }
 
 sealed interface EditorStep {
     data object Loading : EditorStep
     data class ChooseLibrary(val libraries: List<Library>) : EditorStep
     data class ChooseMode(val library: Library, val modes: List<ChannelMode>) : EditorStep
     /**
-     * Library content step. [pane] is MAIN for the title list, or GENRES / DECADES / RATINGS for
-     * filter multi-select with Apply. [draftFilter] holds in-progress edits on those panes until Apply.
+     * Library content step. [pane] is MAIN for the title list, or a filter pane with Apply.
+     * [draftFilter] holds in-progress edits on those panes until Apply.
+     * [collections] are the library's collections, used to exclude titles. Empty if that list could not be loaded.
      */
     data class PickLibrary(
         val library: Library,
@@ -56,18 +57,23 @@ sealed interface EditorStep {
         val selected: Set<MediaRef> = emptySet(),
         val pane: LibraryPane = LibraryPane.MAIN,
         val draftFilter: MediaFilter? = null,
+        val collections: List<Collection> = emptyList(),
     ) : EditorStep
     data class PickCollection(
         val library: Library,
         val collections: List<Collection>,
-        /** Current channel's collection when editing selections (#22). */
-        val selected: MediaRef? = null,
+        /** Checked rows. One entry when editing or appending; empty until the user picks in create mode. */
+        val selected: Set<MediaRef> = emptySet(),
+        /** False while editing, appending, or replacing a source, so one click still chooses a single row. */
+        val bulkAllowed: Boolean = true,
     ) : EditorStep
     data class PickPlaylist(
         val library: Library,
         val playlists: List<Playlist>,
-        /** Current channel's playlist when editing selections (#22). */
-        val selected: MediaRef? = null,
+        /** Checked rows. One entry when editing or appending; empty until the user picks in create mode. */
+        val selected: Set<MediaRef> = emptySet(),
+        /** False while editing, appending, or replacing a source, so one click still chooses a single row. */
+        val bulkAllowed: Boolean = true,
     ) : EditorStep
     data class Details(val draft: EditorDraft) : EditorStep
     /**
@@ -81,8 +87,14 @@ sealed interface EditorStep {
         val items: List<SourceItem>,
         val problem: String? = null,
     ) : EditorStep
-    data class Saving(val name: String, val building: Boolean = true) : EditorStep
+    data class Saving(
+        val name: String,
+        val building: Boolean = true,
+        val message: String = "Saving...",
+    ) : EditorStep
     data class Saved(val name: String, val number: Int) : EditorStep
+    /** Channels created together from collections or playlists, and the names that could not be saved. */
+    data class BulkResult(val created: Int, val failures: List<String>) : EditorStep
     data class Failed(val message: String) : EditorStep
     /** The channel is gone (deleted); leave the editor. */
     data object Closed : EditorStep
@@ -129,12 +141,12 @@ fun modesFor(): List<ChannelMode> = listOf(
     ChannelMode.PLAYLIST,
 )
 
-/** Picker mode for an existing channel's source, or null when Edit Selections cannot open it (e.g. Union). */
+/** Picker mode for an existing channel's source, or null when Edit Selections cannot open it (a union or recently added). */
 fun modeFor(source: ProgrammingSource): ChannelMode? = when (source) {
     is ProgrammingSource.Library, is ProgrammingSource.Shows, is ProgrammingSource.Explicit -> ChannelMode.LIBRARY
     is ProgrammingSource.Collection -> ChannelMode.COLLECTION
     is ProgrammingSource.Playlist -> ChannelMode.PLAYLIST
-    is ProgrammingSource.Union -> null
+    is ProgrammingSource.Union, is ProgrammingSource.RecentlyAdded -> null
 }
 
 fun EditorStep.libraryOrNull(): Library? = when (this) {

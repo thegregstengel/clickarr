@@ -17,6 +17,7 @@ import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelId
 import net.clickarr.core.model.Library
+import net.clickarr.core.model.OrderingMode
 import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.data.ChannelRepository
 import net.clickarr.data.ProviderRegistry
@@ -115,6 +116,8 @@ class EditorViewModel @Inject constructor(
             is EditorStep.Details,
             -> navigateBack(s)
             is EditorStep.Failed -> if (selectionsDraft != null) pickerReturn.restore() else startCreate()
+            // Channels are already saved. Back leaves the editor instead of returning to the picker.
+            is EditorStep.BulkResult -> _step.value = EditorStep.Closed
             else -> Unit
         }
     }
@@ -133,7 +136,41 @@ class EditorViewModel @Inject constructor(
         }
     }
 
-    fun confirmSource(source: ProgrammingSource, name: String) = applySource(source, name)
+    /** Collection and playlist picker: toggle rows, or create one channel or many. */
+    fun onCatalog(action: CatalogUiAction) {
+        val picks = EditorCatalogOps.confirmed(_step.value, action)
+        if (picks == null) {
+            _step.update { current -> EditorCatalogOps.applySelection(current, action) }
+            return
+        }
+        when (picks.size) {
+            0 -> Unit
+            1 -> {
+                val item = picks.first()
+                applySource(item.source, item.name)
+            }
+            else -> viewModelScope.launch {
+                _step.value = EditorCatalogOps.createMany(
+                    picks,
+                    onProgress = { done, total, name ->
+                        _step.value = EditorStep.Saving(name, message = "Creating $done of $total: $name")
+                    },
+                    createOne = { sel ->
+                        val number = repository.nextFreeNumber()
+                        repository.create(
+                            number = number,
+                            name = sel.name,
+                            source = sel.source,
+                            order = OrderingMode.SEQUENTIAL,
+                            slotRounding = null,
+                            icon = null,
+                            runs = null,
+                        )
+                    },
+                )
+            }
+        }
+    }
 
     /** Open the details form for an existing channel. */
     fun load(id: ChannelId) {
@@ -250,7 +287,9 @@ class EditorViewModel @Inject constructor(
         }
 
         val c = (_step.value as? EditorStep.Details)?.draft?.editing ?: return
-        _step.value = EditorStep.Saving(c.name, building = action == EditAction.REFRESH_LINEUP)
+        val building = action == EditAction.REFRESH_LINEUP
+        val message = if (building) "Building the schedule for ${c.name}…" else "Saving ${c.name}…"
+        _step.value = EditorStep.Saving(c.name, building = building, message = message)
         viewModelScope.launch {
             _step.value = when (action) {
                 EditAction.DELETE -> runCatching { repository.delete(c.id) }
@@ -278,7 +317,9 @@ class EditorViewModel @Inject constructor(
             return
         }
         val sourceChanged = d.editing != null && d.source != d.editing.source
-        _step.value = EditorStep.Saving(d.name, building = d.editing == null || sourceChanged)
+        val building = d.editing == null || sourceChanged
+        val message = if (building) "Building the schedule for ${d.name}…" else "Saving ${d.name}…"
+        _step.value = EditorStep.Saving(d.name, building = building, message = message)
         val name = d.name.ifBlank { d.suggestedName }
         viewModelScope.launch {
             val r = d.editing?.let { c ->
@@ -333,12 +374,13 @@ class EditorViewModel @Inject constructor(
     }
 
     private fun openMode(lib: Library, picked: ChannelMode) {
+        val bulkAllowed = selectionsDraft == null
         _step.value = EditorStep.Loading
         viewModelScope.launch {
             val result = when (picked) {
-                ChannelMode.COLLECTION -> loader.collections(lib)
+                ChannelMode.COLLECTION -> loader.collections(lib, bulkAllowed = bulkAllowed)
                 ChannelMode.LIBRARY -> loader.library(lib)
-                ChannelMode.PLAYLIST -> loader.playlists(lib)
+                ChannelMode.PLAYLIST -> loader.playlists(lib, bulkAllowed = bulkAllowed)
             }
             _step.value = when (result) {
                 is Outcome.Success -> result.value

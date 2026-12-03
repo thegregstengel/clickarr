@@ -56,4 +56,74 @@ class EditorLibraryOpsTest {
             listOf("Goonies", "Matrix")
         EditorLibraryOps.confirm(studioState)!!.second shouldBe "Warner Bros."
     }
+
+    @Test
+    fun `year bounds filter titles and a null year fails when a bound is set`() {
+        val undated = LibraryTitle(ref("4"), "Undated", null, emptyList())
+        val rows = state().copy(titles = titles + undated)
+        EditorLibraryOps.titleMatches(undated, MediaFilter()) shouldBe true
+        EditorLibraryOps.titleMatches(undated, MediaFilter(yearFrom = 1980)) shouldBe false
+        EditorLibraryOps.titleMatches(undated, MediaFilter(yearTo = 2020)) shouldBe false
+        val from = MediaFilter(yearFrom = 1990)
+        rows.titles.filter { EditorLibraryOps.titleMatches(it, from) }.map { it.title } shouldContainExactly
+            listOf("Fellowship", "Matrix")
+        val to = MediaFilter(yearTo = 1990)
+        rows.titles.filter { EditorLibraryOps.titleMatches(it, to) }.map { it.title } shouldContainExactly
+            listOf("Goonies")
+        val both = MediaFilter(yearFrom = 1985, yearTo = 1999)
+        rows.titles.filter { EditorLibraryOps.titleMatches(it, both) }.map { it.title } shouldContainExactly
+            listOf("Goonies", "Matrix")
+        EditorLibraryOps.hasFilter(both) shouldBe true
+        EditorLibraryOps.confirm(state(both))!!.second shouldBe "1985-1999"
+        EditorLibraryOps.confirm(state(MediaFilter(yearFrom = 1977)))!!.second shouldBe "From 1977"
+        EditorLibraryOps.confirm(state(MediaFilter(yearTo = 1965)))!!.second shouldBe "Through 1965"
+        EditorLibraryOps.confirm(state(MediaFilter(yearFrom = 1999, yearTo = 1999)))!!.second shouldBe "1999"
+    }
+
+    @Test
+    fun `an inverted year range is not applied and years outside 1900 to 2030 are clamped`() {
+        val opened = EditorLibraryOps.apply(state(), LibraryUiAction.OpenYears)
+        opened.pane shouldBe LibraryPane.YEARS
+        opened.draftFilter shouldBe MediaFilter()
+        val high = EditorLibraryOps.apply(opened, LibraryUiAction.SetYearFrom(1999))
+        val inverted = EditorLibraryOps.apply(high, LibraryUiAction.SetYearTo(1985))
+        EditorLibraryOps.apply(inverted, LibraryUiAction.ApplyFilters) shouldBe inverted
+        EditorLibraryOps.apply(opened, LibraryUiAction.SetYearFrom(1800)).draftFilter!!.yearFrom shouldBe 1900
+        EditorLibraryOps.apply(opened, LibraryUiAction.SetYearTo(2100)).draftFilter!!.yearTo shouldBe 2030
+        EditorLibraryOps.apply(high, LibraryUiAction.SetYearFrom(null)).draftFilter!!.yearFrom shouldBe null
+    }
+
+    @Test
+    fun `excluding a collection is a filter and clear removes it`() {
+        val box = ref("box")
+        val opened = EditorLibraryOps.apply(state(), LibraryUiAction.OpenExcludeCollections)
+        opened.pane shouldBe LibraryPane.EXCLUDE_COLLECTIONS
+        val toggled = EditorLibraryOps.apply(opened, LibraryUiAction.ToggleExcludeCollection(box))
+        toggled.draftFilter!!.excludeCollections shouldBe setOf(box)
+        val off = EditorLibraryOps.apply(toggled, LibraryUiAction.ToggleExcludeCollection(box))
+        off.draftFilter!!.excludeCollections shouldBe emptySet()
+        val on = EditorLibraryOps.apply(off, LibraryUiAction.ToggleExcludeCollection(box))
+        val applied = EditorLibraryOps.apply(on, LibraryUiAction.ApplyFilters)
+        applied.pane shouldBe LibraryPane.MAIN
+        applied.filter.excludeCollections shouldBe setOf(box)
+        EditorLibraryOps.hasFilter(applied.filter) shouldBe true
+        EditorLibraryOps.canCreate(applied) shouldBe true
+        EditorLibraryOps.confirm(applied)!!.second shouldBe "Movies"
+        val cleared = EditorLibraryOps.apply(applied, LibraryUiAction.ClearFilters)
+        cleared.filter shouldBe MediaFilter()
+        EditorLibraryOps.hasFilter(cleared.filter) shouldBe false
+        EditorLibraryOps.canCreate(cleared) shouldBe false
+    }
+
+    @Test
+    fun `select all visible adds only titles matching the filter and clear selection keeps the filter`() {
+        val filtered = state(MediaFilter(genres = setOf("Adventure")))
+        val preselected = filtered.copy(selected = setOf(ref("3")))
+        val selected = EditorLibraryOps.apply(preselected, LibraryUiAction.SelectAllVisible)
+        selected.selected shouldBe setOf(ref("3"), ref("1"))
+        selected.filter shouldBe preselected.filter
+        val cleared = EditorLibraryOps.apply(selected, LibraryUiAction.ClearSelection)
+        cleared.selected shouldBe emptySet()
+        cleared.filter shouldBe selected.filter
+    }
 }

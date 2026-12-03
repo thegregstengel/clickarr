@@ -22,7 +22,6 @@ import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.ProviderKind
 import net.clickarr.core.model.ServerInfo
 import net.clickarr.core.model.Show
-import net.clickarr.core.model.decadeSet
 import net.clickarr.provider.api.ArtworkSize
 import net.clickarr.provider.api.DeviceProfile
 import net.clickarr.provider.api.MediaProvider
@@ -30,6 +29,8 @@ import net.clickarr.provider.api.Page
 import net.clickarr.provider.api.PageOf
 import net.clickarr.provider.api.PlaybackSource
 import net.clickarr.provider.api.PlaybackState
+import net.clickarr.provider.api.applyExclusionCollections
+import net.clickarr.provider.api.matches
 
 /**
  * An in-memory provider with a small, realistic library. Used by the contract suite, by scheduler
@@ -75,30 +76,60 @@ class FakeMediaProvider(
         refs.mapNotNull { index[it] }
     }
 
-    override suspend fun resolve(source: ProgrammingSource): Outcome<List<Playable>> = guard { resolveInternal(source) }
+    override suspend fun resolve(source: ProgrammingSource): Outcome<List<Playable>> {
+        val error = failWith
+        if (error != null) return Outcome.Failure(error)
+        return resolveInternal(source)
+    }
 
-    private fun resolveInternal(source: ProgrammingSource): List<Playable> = when (source) {
-        is ProgrammingSource.Shows -> source.shows.flatMap { show ->
-            library.episodes.filter { it.show == show }.sortedWith(compareBy({ it.seasonIndex }, { it.episodeIndex }))
+    private suspend fun resolveInternal(source: ProgrammingSource): Outcome<List<Playable>> = when (source) {
+        is ProgrammingSource.Shows -> Outcome.Success(
+            source.shows.flatMap { show ->
+                library.episodes.filter { it.show == show }.sortedWith(compareBy({ it.seasonIndex }, { it.episodeIndex }))
+            },
+        )
+        is ProgrammingSource.Library -> resolveLibrary(source)
+        is ProgrammingSource.RecentlyAdded -> Outcome.Success(
+            library.playables.sortedWith(recentlyAddedOrder()).take(source.limit.coerceAtLeast(1)),
+        )
+        is ProgrammingSource.Collection ->
+            Outcome.Success(library.collections.entries.firstOrNull { it.key.ref == source.ref }?.value.orEmpty())
+        is ProgrammingSource.Playlist ->
+            Outcome.Success(library.playlists.entries.firstOrNull { it.key.ref == source.ref }?.value.orEmpty())
+        is ProgrammingSource.Explicit ->
+            Outcome.Success(source.items.mapNotNull { ref -> library.playables.firstOrNull { it.ref == ref } })
+        is ProgrammingSource.Union -> resolveUnion(source)
+    }
+
+    private suspend fun resolveLibrary(source: ProgrammingSource.Library): Outcome<List<Playable>> {
+        val showLibrary = library.libraries.any { it.ref == source.library && it.kind == LibraryKind.SHOWS }
+        val matched = if (showLibrary) {
+            library.shows
+                .filter { library.libraryOf[it.ref] == source.library && source.filter.matches(it) }
+                .flatMap { show -> library.episodes.filter { it.show == show.ref } }
+        } else {
+            val playables = ArrayList<Playable>()
+            playables += library.movies.filter { library.libraryOf[it.ref] == source.library }
+            library.shows.filter { library.libraryOf[it.ref] == source.library }.forEach { show ->
+                playables += library.episodes.filter { it.show == show.ref }
+            }
+            playables.filter { item -> item is MediaItem && source.filter.matches(item) }
         }
-        is ProgrammingSource.Library -> {
-            val movies = library.movies.filter { library.libraryOf[it.ref] == source.library }
-            val eps = library.shows.filter { library.libraryOf[it.ref] == source.library }
-                .flatMap { s -> library.episodes.filter { it.show == s.ref } }
-            val f = source.filter
-            (movies + eps).filter { p ->
-                val item = p as MediaItem
-                val genreOk = f.genres.isEmpty() || item.genres.any { g -> f.genres.any { it.equals(g, ignoreCase = true) } }
-                val decades = f.decadeSet()
-                val year = item.year ?: -1
-                val decadeOk = decades.isEmpty() || decades.any { d -> year in d until d + 10 }
-                genreOk && decadeOk
+        return applyExclusionCollections(matched, source.filter.excludeCollections)
+    }
+
+    private fun recentlyAddedOrder(): Comparator<Playable> =
+        compareByDescending<Playable> { (it as? MediaItem)?.year ?: 0 }.thenByDescending { it.ref.id.value }
+
+    private suspend fun resolveUnion(source: ProgrammingSource.Union): Outcome<List<Playable>> {
+        val merged = ArrayList<Playable>()
+        for (part in source.sources) {
+            when (val result = resolveInternal(part)) {
+                is Outcome.Success -> merged += result.value
+                is Outcome.Failure -> return result
             }
         }
-        is ProgrammingSource.Collection -> library.collections.entries.firstOrNull { it.key.ref == source.ref }?.value.orEmpty()
-        is ProgrammingSource.Playlist -> library.playlists.entries.firstOrNull { it.key.ref == source.ref }?.value.orEmpty()
-        is ProgrammingSource.Explicit -> source.items.mapNotNull { ref -> library.playables.firstOrNull { it.ref == ref } }
-        is ProgrammingSource.Union -> source.sources.flatMap { resolveInternal(it) }.distinctBy { it.ref }
+        return Outcome.Success(merged.distinctBy { it.ref })
     }
 
     override suspend fun playbackSource(
@@ -164,8 +195,12 @@ class FakeLibrary(
             val office = Show(
                 ref("show-office"), "The Office", Artwork(poster = ArtworkRef(provider, "/art/office")),
                 listOf("Comedy"), 2005, "NBC", "NBC", 2, 4,
+                contentRating = "TV-14",
             )
-            val parks = Show(ref("show-parks"), "Parks and Recreation", Artwork(), listOf("Comedy"), 2009, "NBC", "NBC", 1, 2)
+            val parks = Show(
+                ref("show-parks"), "Parks and Recreation", Artwork(), listOf("Comedy"), 2009, "NBC", "NBC", 1, 2,
+                contentRating = "TV-PG",
+            )
             val episodes = buildList {
                 var n = 0
                 for ((show, seasons) in listOf(office to 2, parks to 1)) {

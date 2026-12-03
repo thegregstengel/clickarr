@@ -29,11 +29,17 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
     suspend fun collections(
         lib: Library,
         selected: MediaRef? = null,
+        bulkAllowed: Boolean = true,
     ): Outcome<EditorStep.PickCollection> {
         val p = provider() ?: return noServer()
         return when (val r = p.collections(lib.ref)) {
             is Outcome.Success -> Outcome.Success(
-                EditorStep.PickCollection(lib, r.value.sortedBy { titleSortKey(it.name) }, selected),
+                EditorStep.PickCollection(
+                    lib,
+                    r.value.sortedBy { titleSortKey(it.name) },
+                    selected = setOfNotNull(selected),
+                    bulkAllowed = bulkAllowed,
+                ),
             )
             is Outcome.Failure -> Outcome.Failure(r.error)
         }
@@ -42,11 +48,17 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
     suspend fun playlists(
         lib: Library,
         selected: MediaRef? = null,
+        bulkAllowed: Boolean = true,
     ): Outcome<EditorStep.PickPlaylist> {
         val p = provider() ?: return noServer()
         return when (val r = p.playlists()) {
             is Outcome.Success -> Outcome.Success(
-                EditorStep.PickPlaylist(lib, r.value.sortedBy { titleSortKey(it.name) }, selected),
+                EditorStep.PickPlaylist(
+                    lib,
+                    r.value.sortedBy { titleSortKey(it.name) },
+                    selected = setOfNotNull(selected),
+                    bulkAllowed = bulkAllowed,
+                ),
             )
             is Outcome.Failure -> Outcome.Failure(r.error)
         }
@@ -70,7 +82,13 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
         val contentRatings = rows.mapNotNull { it.contentRating }
             .distinct()
             .sortedWith(compareBy<String>({ ratingRank(it) }, { it.lowercase() }))
-        return Outcome.Success(EditorStep.PickLibrary(lib, genres, decades, contentRatings, filter, rows, selected))
+        val collections = provider()?.collections(lib.ref)?.fold(
+            { it.sortedBy { c -> c.name.lowercase() } },
+            { emptyList() },
+        ) ?: emptyList()
+        return Outcome.Success(
+            EditorStep.PickLibrary(lib, genres, decades, contentRatings, filter, rows, selected, collections = collections),
+        )
     }
 
     /**
@@ -90,8 +108,8 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
                 val (filter, selected) = libraryPrefill(source)
                 library(lib, filter, selected, preloaded = preloaded)
             }
-            ChannelMode.COLLECTION -> collections(lib, (source as ProgrammingSource.Collection).ref)
-            ChannelMode.PLAYLIST -> playlists(lib, (source as ProgrammingSource.Playlist).ref)
+            ChannelMode.COLLECTION -> collections(lib, (source as ProgrammingSource.Collection).ref, bulkAllowed = false)
+            ChannelMode.PLAYLIST -> playlists(lib, (source as ProgrammingSource.Playlist).ref, bulkAllowed = false)
         }
     }
 
@@ -133,6 +151,7 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
             is ProgrammingSource.Union -> Outcome.Failure(
                 ClickarrError.Invalid("This channel's content cannot be edited here"),
             )
+            is ProgrammingSource.RecentlyAdded -> recentLibrary(libs, source.library)
         }
     }
 
@@ -233,7 +252,7 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
 
     private suspend fun resolveNames(leaves: List<ProgrammingSource>): SourceNames {
         val p = provider() ?: return SourceNames()
-        val needLibraries = leaves.any { it is ProgrammingSource.Library || it is ProgrammingSource.Collection }
+        val needLibraries = leaves.any { sourceNeedsLibraryName(it) }
         val libraries = if (!needLibraries) {
             emptyMap()
         } else {
@@ -258,7 +277,9 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
         leaves: List<ProgrammingSource>,
         libraryRefs: Set<MediaRef>,
     ): Map<MediaRef, String> {
-        val wanted = leaves.filterIsInstance<ProgrammingSource.Collection>().map { it.ref }.toSet()
+        val fromSources = leaves.filterIsInstance<ProgrammingSource.Collection>().map { it.ref }
+        val fromFilters = leaves.filterIsInstance<ProgrammingSource.Library>().flatMap { it.filter.excludeCollections }
+        val wanted = (fromSources + fromFilters).toSet()
         if (wanted.isEmpty() || libraryRefs.isEmpty()) return emptyMap()
         val found = linkedMapOf<MediaRef, String>()
         fun keep(items: List<Collection>) {
@@ -281,4 +302,23 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
             "TV-Y", "TV-Y7", "TV-Y7-FV", "G", "TV-G", "PG", "TV-PG", "PG-13", "TV-14", "R", "TV-MA", "NC-17",
         )
     }
+}
+
+/** Recently added names a library when one was chosen. With no library, the first server library keeps the type filled. */
+private fun recentLibrary(libs: List<Library>, ref: MediaRef?): Outcome<Pair<Library, List<LibraryTitle>?>> {
+    if (ref == null) return Outcome.Success(libs.first() to null)
+    val match = libs.firstOrNull { it.ref == ref }
+        ?: return Outcome.Failure(ClickarrError.NotFound("That library is no longer on this server"))
+    return Outcome.Success(match to null)
+}
+
+private fun sourceNeedsLibraryName(source: ProgrammingSource): Boolean = when (source) {
+    is ProgrammingSource.Library, is ProgrammingSource.Collection -> true
+    is ProgrammingSource.RecentlyAdded -> source.library != null
+    else -> false
+}
+
+private fun <T, R> Outcome<T>.fold(onSuccess: (T) -> R, onFailure: (ClickarrError) -> R): R = when (this) {
+    is Outcome.Success -> onSuccess(value)
+    is Outcome.Failure -> onFailure(error)
 }

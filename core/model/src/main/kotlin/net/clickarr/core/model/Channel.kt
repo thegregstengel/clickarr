@@ -52,6 +52,8 @@ data class MediaFilter(
     /** Plex labels. */
     val labels: Set<String> = emptySet(),
     val contentRatings: Set<String> = emptySet(),
+    /** Collections whose titles are left out of a library channel. Empty means nothing is excluded. */
+    val excludeCollections: Set<MediaRef> = emptySet(),
 )
 
 /** Decades that restrict this filter: [MediaFilter.decades] when set, else the legacy [MediaFilter.decadeStart]. */
@@ -92,6 +94,22 @@ sealed interface ProgrammingSource {
     @Serializable
     @SerialName("union")
     data class Union(val sources: List<ProgrammingSource>) : ProgrammingSource
+
+    /**
+     * Movies and episodes most recently added on one server, newest first.
+     * [library] narrows the list to one library; null uses the whole server.
+     */
+    @Serializable
+    @SerialName("recently_added")
+    data class RecentlyAdded(
+        val providerId: ProviderId,
+        val library: MediaRef? = null,
+        val limit: Int = DEFAULT_LIMIT,
+    ) : ProgrammingSource {
+        companion object {
+            const val DEFAULT_LIMIT = 50
+        }
+    }
 }
 
 @Serializable

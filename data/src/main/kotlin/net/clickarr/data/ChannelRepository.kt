@@ -242,8 +242,15 @@ class ChannelRepository @Inject constructor(
     }
 }
 
-/** The server a source lives on, taken from its first media reference. */
-fun ProgrammingSource.providerId(): ProviderId? = firstRef()?.provider
+/** The server a source lives on. Recently added names its server; every other source uses its first media reference. */
+fun ProgrammingSource.providerId(): ProviderId? = when (val source = this) {
+    is ProgrammingSource.RecentlyAdded -> {
+        // First component is the server named on the source. library?.provider wins when a library is set.
+        val (server, libraryRef) = source
+        libraryRef?.provider ?: server
+    }
+    else -> source.firstRef()?.provider
+}
 
 private fun ProgrammingSource.firstRef(): MediaRef? = when (this) {
     is ProgrammingSource.Shows -> shows.firstOrNull()
@@ -252,6 +259,7 @@ private fun ProgrammingSource.firstRef(): MediaRef? = when (this) {
     is ProgrammingSource.Playlist -> ref
     is ProgrammingSource.Explicit -> items.firstOrNull()
     is ProgrammingSource.Union -> sources.firstNotNullOfOrNull { it.firstRef() }
+    is ProgrammingSource.RecentlyAdded -> library
 }
 
 /** A household refused or could not take a write; the message is user-facing. */

@@ -19,7 +19,6 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
 import net.clickarr.core.model.ChannelId
-import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrTextStyles
@@ -49,42 +48,48 @@ fun ChannelEditorScreen(channelId: String?, onDone: () -> Unit, viewModel: Edito
             if (channelId == null) "Custom channel" else "Edit channel",
             style = ClickarrTextStyles.ScreenTitle,
         )
-        StepContent(step, viewModel)
+        StepContent(step, viewModel, onDone)
     }
 }
 
 @Composable
-private fun StepContent(step: EditorStep, viewModel: EditorViewModel) {
+private fun StepContent(step: EditorStep, viewModel: EditorViewModel, onDone: () -> Unit) {
     when (val s = step) {
-        EditorStep.Loading -> Text("Loading…", style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary)
         is EditorStep.ChooseLibrary -> Picker("Which library?", s.libraries, { it.name }) { viewModel.chooseLibrary(it) }
         is EditorStep.ChooseMode -> ChooseMode(s, viewModel)
         is EditorStep.PickLibrary -> PickLibrary(s, viewModel)
-        is EditorStep.PickCollection -> Picker(
-            "Which collection?",
-            s.collections,
-            { it.name },
-            selected = { it.ref == s.selected },
-        ) {
-            viewModel.confirmSource(ProgrammingSource.Collection(it.ref), it.name)
-        }
-        is EditorStep.PickPlaylist -> Picker(
-            "Which playlist?",
-            s.playlists,
-            { it.name },
-            selected = { it.ref == s.selected },
-        ) {
-            viewModel.confirmSource(ProgrammingSource.Playlist(it.ref), it.name)
-        }
+        is EditorStep.PickCollection -> PickCatalog(
+            title = "Which collection?",
+            rows = s.collections.map { CatalogRow(it.ref, it.name, it.itemCount) },
+            selected = s.selected,
+            bulkAllowed = s.bulkAllowed,
+            onAction = viewModel::onCatalog,
+            onBack = viewModel::back,
+        )
+        is EditorStep.PickPlaylist -> PickCatalog(
+            title = "Which playlist?",
+            rows = s.playlists.map { CatalogRow(it.ref, it.name, it.itemCount) },
+            selected = s.selected,
+            bulkAllowed = s.bulkAllowed,
+            onAction = viewModel::onCatalog,
+            onBack = viewModel::back,
+        )
         is EditorStep.ReviewSources -> ReviewSources(s, viewModel)
         is EditorStep.Details -> EditorDetails(s.draft, viewModel)
-        is EditorStep.Saving -> Text(
-            if (s.building) "Building the schedule for ${s.name}…" else "Saving ${s.name}…",
-            style = ClickarrTextStyles.Secondary,
-        )
-        is EditorStep.Saved -> Text("Channel ${s.number} saved", style = ClickarrTextStyles.Secondary)
+        else -> StatusStep(s, viewModel, onDone)
+    }
+}
+
+@Composable
+private fun StatusStep(step: EditorStep, viewModel: EditorViewModel, onDone: () -> Unit) {
+    when (step) {
+        EditorStep.Loading -> Text("Loading…", style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary)
+        is EditorStep.Saving -> Text(step.message, style = ClickarrTextStyles.Secondary)
+        is EditorStep.Saved -> Text("Channel ${step.number} saved", style = ClickarrTextStyles.Secondary)
+        is EditorStep.BulkResult -> BulkResultView(step, onDone)
+        is EditorStep.Failed -> FailedStep(step, viewModel)
         EditorStep.Closed -> Unit
-        is EditorStep.Failed -> FailedStep(s, viewModel)
+        else -> Unit
     }
 }
 

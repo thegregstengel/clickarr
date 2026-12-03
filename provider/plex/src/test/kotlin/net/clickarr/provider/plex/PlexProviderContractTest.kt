@@ -216,6 +216,59 @@ class PlexProviderContractTest : MediaProviderContractTest() {
     }
 
     @Test
+    fun `recently added keeps movies and episodes, expands seasons by added time, and honors the limit`() = runTest {
+        val p = plex()
+        val all = p.resolve(ProgrammingSource.RecentlyAdded(providerId)).value()
+        all.map { it.ref.id.value } shouldBe listOf("104", "5011", "5013", "5012", "2201")
+        val hub = fixtures.requests.first { it.path == "/library/recentlyAdded" }
+        hub.getHeader("X-Plex-Container-Start") shouldBe "0"
+        hub.getHeader("X-Plex-Container-Size") shouldBe "50"
+        fixtures.requests.any { it.path == "/library/metadata/5010/children" } shouldBe true
+
+        fixtures.requests.clear()
+        val two = p.resolve(ProgrammingSource.RecentlyAdded(providerId, limit = 2)).value()
+        two.map { it.ref.id.value } shouldBe listOf("104", "5011")
+        fixtures.requests.first { it.path == "/library/recentlyAdded" }.getHeader("X-Plex-Container-Size") shouldBe "2"
+
+        fixtures.requests.clear()
+        val one = p.resolve(ProgrammingSource.RecentlyAdded(providerId, limit = 1)).value()
+        one.map { it.ref.id.value } shouldBe listOf("104")
+        fixtures.requests.any { it.path == "/library/metadata/5010/children" } shouldBe false
+
+        fixtures.requests.clear()
+        p.resolve(ProgrammingSource.RecentlyAdded(providerId, library = ref("1"))).value()
+        fixtures.requests.first().path shouldBe "/library/sections/1/recentlyAdded"
+    }
+
+    @Test
+    fun `recently added pages past albums on the first page to fill the limit`() = runTest {
+        val two = plex().resolve(ProgrammingSource.RecentlyAdded(providerId, limit = 2)).value()
+        two.map { it.ref.id.value } shouldBe listOf("104", "5011")
+        val pages = fixtures.requests.filter { it.path == "/library/recentlyAdded" }
+        pages.map { it.getHeader("X-Plex-Container-Start") } shouldBe listOf("0", "2")
+        pages.map { it.getHeader("X-Plex-Container-Size") } shouldBe listOf("2", "2")
+    }
+
+    @Test
+    fun `a library leaves out titles from excluded collections and fails closed when one is gone`() = runTest {
+        val p = plex()
+        val movies = p.resolve(
+            ProgrammingSource.Library(ref("1"), MediaFilter(excludeCollections = setOf(ref("301")))),
+        ).value()
+        movies.map { it.ref.id.value } shouldBe listOf("103", "104")
+
+        val shows = p.resolve(
+            ProgrammingSource.Library(ref("2"), MediaFilter(excludeCollections = setOf(ref("302")))),
+        ).value()
+        shows.map { it.ref.id.value } shouldBe listOf("2021", "2022", "2201", "2202")
+
+        val missing = p.resolve(
+            ProgrammingSource.Library(ref("1"), MediaFilter(excludeCollections = setOf(ref("999")))),
+        ) as Outcome.Failure
+        missing.error.shouldBeInstanceOf<ClickarrError.NotFound>()
+    }
+
+    @Test
     fun `paging sends Plex container headers`() = runTest {
         plex().movies(ref("1"), net.clickarr.provider.api.Page(offset = 200, size = 50)).value()
         val req = fixtures.requests.last()

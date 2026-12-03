@@ -2,6 +2,8 @@ package net.clickarr.feature.channels
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,15 +29,16 @@ import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import net.clickarr.core.common.titleSortKey
+import net.clickarr.core.model.MediaFilter
 import net.clickarr.core.model.MediaRef
 import net.clickarr.core.model.decadeSet
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrTextStyles
 
 /**
- * Library picker: Genres / Decades / Ratings / Clear filters on top; title list with multi-select,
- * 0-9 / A-Z jump, and Create (or Apply when editing selections) / Cancel on the far right. Filter
- * panes open a multi-select with Apply on the right so the D-pad never needs a scroll back up.
+ * Library picker: Genres, Decades, Years, Ratings, and Exclude wrap on top. The title list is a
+ * multi-select with a 0-9 / A-Z jump. Create (or Apply when editing) sits on the far right.
+ * Filter panes keep Apply on the right so the D-pad never needs a scroll back up.
  */
 @Composable
 internal fun PickLibrary(s: EditorStep.PickLibrary, vm: EditorViewModel) {
@@ -74,6 +77,8 @@ internal fun PickLibrary(s: EditorStep.PickLibrary, vm: EditorViewModel) {
                 onCancel = vm::back,
             )
         }
+        LibraryPane.YEARS -> YearRangePane(s, vm)
+        LibraryPane.EXCLUDE_COLLECTIONS -> ExcludeCollectionsPane(s, vm)
     }
 }
 
@@ -84,12 +89,21 @@ private fun LibraryMain(s: EditorStep.PickLibrary, vm: EditorViewModel) {
     }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val selectAllFocus = remember { FocusRequester() }
+    val clearFocus = remember { FocusRequester() }
     val createFocus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
     val canCreate = EditorLibraryOps.canCreate(s)
     val pickedVisible = EditorLibraryOps.visibleSelected(s)
-    val actionFocus = if (canCreate) createFocus else cancelFocus
-    val toAction = Modifier.focusProperties { right = actionFocus }
+    val canSelectAll = filtered.isNotEmpty() && filtered.any { it.ref !in s.selected }
+    val canClear = s.selected.isNotEmpty()
+    val railFocus = when {
+        canSelectAll -> selectAllFocus
+        canClear -> clearFocus
+        canCreate -> createFocus
+        else -> cancelFocus
+    }
+    val toAction = Modifier.focusProperties { right = railFocus }
     Column(Modifier.fillMaxWidth().fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         FilterActions(s, vm)
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -104,7 +118,10 @@ private fun LibraryMain(s: EditorStep.PickLibrary, vm: EditorViewModel) {
                 val index = filtered.indexOfFirst { titleJumpKey(it.title) == key }
                 if (index >= 0) scope.launch { listState.animateScrollToItem(index) }
             }
-            Column(Modifier.width(200.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.width(200.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     "${filtered.size} titles",
                     style = ClickarrTextStyles.Body,
@@ -118,6 +135,16 @@ private fun LibraryMain(s: EditorStep.PickLibrary, vm: EditorViewModel) {
                 val editingSelections = vm.isEditingSelections()
                 val confirmLabel = if (editingSelections) "Apply" else "Create"
                 Button(
+                    onClick = { vm.onLibrary(LibraryUiAction.SelectAllVisible) },
+                    enabled = canSelectAll,
+                    modifier = Modifier.focusRequester(selectAllFocus),
+                ) { Text("Select all") }
+                Button(
+                    onClick = { vm.onLibrary(LibraryUiAction.ClearSelection) },
+                    enabled = canClear,
+                    modifier = Modifier.focusRequester(clearFocus),
+                ) { Text("Clear selection") }
+                Button(
                     onClick = { vm.onLibrary(LibraryUiAction.Confirm) },
                     enabled = canCreate,
                     modifier = Modifier.focusRequester(createFocus),
@@ -125,6 +152,14 @@ private fun LibraryMain(s: EditorStep.PickLibrary, vm: EditorViewModel) {
                     Text(confirmLabel)
                 }
                 Button(onClick = vm::back, modifier = Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
+                val excluded = s.filter.excludeCollections.size
+                if (excluded > 0) {
+                    Text(
+                        exclusionCaption(excluded),
+                        style = ClickarrTextStyles.Caption,
+                        color = ClickarrColors.TextMuted,
+                    )
+                }
                 Text(
                     when {
                         pickedVisible.isNotEmpty() ->
@@ -142,26 +177,47 @@ private fun LibraryMain(s: EditorStep.PickLibrary, vm: EditorViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilterActions(s: EditorStep.PickLibrary, vm: EditorViewModel) {
-    val genreCount = s.filter.genres.size
-    val decadeCount = s.filter.decadeSet().size
-    val ratingCount = s.filter.contentRatings.size
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Button(onClick = { vm.onLibrary(LibraryUiAction.OpenGenres) }) {
-            Text(filterLabel("Genres", genreCount))
+            Text(filterLabel("Genres", s.filter.genres.size))
         }
         Button(onClick = { vm.onLibrary(LibraryUiAction.OpenDecades) }) {
-            Text(filterLabel("Decades", decadeCount))
+            Text(filterLabel("Decades", s.filter.decadeSet().size))
+        }
+        Button(onClick = { vm.onLibrary(LibraryUiAction.OpenYears) }) {
+            Text(yearsLabel(s.filter))
         }
         Button(onClick = { vm.onLibrary(LibraryUiAction.OpenRatings) }) {
-            Text(filterLabel("Ratings", ratingCount))
+            Text(filterLabel("Ratings", s.filter.contentRatings.size))
         }
-        Button(onClick = { vm.onLibrary(LibraryUiAction.ClearFilters) }) { Text("Clear filters") }
+        if (s.collections.isNotEmpty()) {
+            Button(onClick = { vm.onLibrary(LibraryUiAction.OpenExcludeCollections) }) {
+                Text(filterLabel("Exclude", s.filter.excludeCollections.size))
+            }
+        }
+        if (EditorLibraryOps.hasFilter(s.filter)) {
+            Button(onClick = { vm.onLibrary(LibraryUiAction.ClearFilters) }) { Text("Clear filters") }
+        }
     }
 }
 
 private fun filterLabel(name: String, count: Int): String = if (count > 0) "$name ($count)" else name
+
+private fun yearsLabel(filter: MediaFilter): String {
+    val span = EditorSourcesOps.yearSpan(filter.yearFrom, filter.yearTo) ?: return "Years"
+    return "Years ($span)"
+}
+
+private fun exclusionCaption(count: Int): String {
+    val noun = if (count == 1) "collection" else "collections"
+    return "Excludes $count $noun when scheduled"
+}
 
 @Composable
 private fun <T> FilterMultiSelect(

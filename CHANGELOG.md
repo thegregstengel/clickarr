@@ -7,6 +7,9 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ### Added
 
+- Custom channel Library picker: added a **Years** range and **Exclude** collections, so a library channel can keep a release-year window and leave selected collections out of the schedule (#50).
+- Custom channel and Suggest channels: added **Recently Added**, which follows the latest movies and episodes. A channel that uses only that source updates on its own, and Edit Selections stays hidden (#42).
+- Custom channel: Collections and Playlists can be selected in bulk while creating channels. One selection still opens the channel form. Two or more create a channel each, then show what was saved and what failed. The library picker can also select every visible title or clear the selection (#36).
 - Custom channel: added combined cross-library channels (`ProgrammingSource.Union`) in channel creation, Edit Selections, and merged cross-library collection suggestions (#44).
 - Holiday channels: added **Playlists** and **TV shows** source modes (#35).
 - Edit channel: sequential TV show channels can **Restart from episode 1**, and other sequential channels (movies, collections, playlists, and combined channels) can **Restart from start** (#43).

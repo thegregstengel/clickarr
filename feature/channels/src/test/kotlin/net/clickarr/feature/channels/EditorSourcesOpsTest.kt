@@ -139,4 +139,30 @@ class EditorSourcesOpsTest {
         val single = ProgrammingSource.Union(listOf(movies))
         EditorSourcesOps.describe(single, SourceNames()) shouldBe SourceItem(single, "Combined channel", "1 source")
     }
+
+    @Test
+    fun `describe labels recently added and names excluded collections when it can`() {
+        val recent = ProgrammingSource.RecentlyAdded(provider, limit = 50)
+        EditorSourcesOps.describe(recent, SourceNames()) shouldBe
+            SourceItem(recent, "Recently Added", "Latest 50 titles")
+        val scoped = ProgrammingSource.RecentlyAdded(provider, library = ref("movies"), limit = 20)
+        val movieNames = SourceNames(libraries = mapOf(ref("movies") to "Movies"))
+        EditorSourcesOps.describe(scoped, movieNames).detail shouldBe "Latest 20 titles from Movies"
+        EditorSourcesOps.describe(scoped, SourceNames()).detail shouldBe "Latest 20 titles"
+
+        val bond = ref("bond")
+        val named = MediaFilter(genres = setOf("Comedy"), excludeCollections = setOf(bond))
+        EditorSourcesOps.filterDetail(named, mapOf(bond to "Bond films")) shouldBe "Comedy, Bond films"
+        EditorSourcesOps.filterDetail(named) shouldBe "Comedy, Excl. 1 collection"
+        val two = setOf(ref("a"), ref("b"))
+        EditorSourcesOps.filterDetail(MediaFilter(excludeCollections = two)) shouldBe "Excl. 2 collections"
+        EditorSourcesOps.filterDetail(
+            MediaFilter(excludeCollections = two),
+            mapOf(ref("a") to "Alpha", ref("b") to "Beta"),
+        ) shouldBe "Alpha, Beta"
+        EditorSourcesOps.filterDetail(
+            MediaFilter(excludeCollections = two),
+            mapOf(ref("a") to "Alpha"),
+        ) shouldBe "Excl. 2 collections"
+    }
 }

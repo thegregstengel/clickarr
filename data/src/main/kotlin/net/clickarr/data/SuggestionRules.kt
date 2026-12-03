@@ -11,6 +11,7 @@ import net.clickarr.core.model.Movie
 import net.clickarr.core.model.OrderingMode
 import net.clickarr.core.model.Playlist
 import net.clickarr.core.model.ProgrammingSource
+import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.Show
 import net.clickarr.data.ChannelSuggester.Suggestion
 
@@ -20,6 +21,8 @@ data class LibraryScan(
     val movies: Map<Library, List<Movie>>,
     val collections: List<Pair<Library, Collection>>,
     val playlists: List<Playlist>,
+    val providerId: ProviderId? = null,
+    val recentlyAddedCount: Int = 0,
 ) {
     val titleCount: Int get() = shows.values.sumOf { it.size } + movies.values.sumOf { it.size }
 }
@@ -46,17 +49,18 @@ object SuggestionRules {
         val decadeMovies: Int,
         val allMovies: Int,
         val playlistItems: Int,
+        val minRecentlyAdded: Int = 5,
     )
 
     val NORMAL = Thresholds(
         rerunEpisodes = 12, collectionItems = 2, genreShows = 5, genreMovies = 12,
         networkShows = 4, studioMovies = 6,
-        decadeShows = 6, decadeMovies = 15, allMovies = 20, playlistItems = 3,
+        decadeShows = 6, decadeMovies = 15, allMovies = 20, playlistItems = 3, minRecentlyAdded = 5,
     )
     val SMALL = Thresholds(
         rerunEpisodes = 2, collectionItems = 2, genreShows = 2, genreMovies = 2,
         networkShows = 2, studioMovies = 2,
-        decadeShows = 2, decadeMovies = 2, allMovies = 3, playlistItems = 2,
+        decadeShows = 2, decadeMovies = 2, allMovies = 3, playlistItems = 2, minRecentlyAdded = 2,
     )
 
     /** A grouping of genre tags that reads as one channel: "Cartoons" is Animation plus Children plus Kids. */
@@ -66,6 +70,7 @@ object SuggestionRules {
         val t = if (scan.titleCount < SMALL_LIBRARY) SMALL else NORMAL
         val out = ArrayList<Suggestion>()
         out += reruns(scan, t).take(MAX_RERUNS)
+        out += recentlyAdded(scan, t)
         out += collections(scan, t).take(MAX_COLLECTIONS)
         out += themes(scan, t).take(MAX_THEMES)
         out += networks(scan, t).take(MAX_NETWORKS)
@@ -74,6 +79,25 @@ object SuggestionRules {
         out += movieChannels(scan, t).take(1)
         out += playlists(scan, t).take(MAX_PLAYLISTS)
         return out.filter { it.name.lowercase() !in existing }.distinctBy { it.name.lowercase() }.take(ChannelSuggester.MAX)
+    }
+
+    /**
+     * One channel of whatever just arrived. Placed before the later rules so a large library
+     * cannot push it past the suggestion cap.
+     */
+    fun recentlyAdded(scan: LibraryScan, t: Thresholds): List<Suggestion> {
+        val server = scan.providerId ?: return emptyList()
+        if (scan.recentlyAddedCount < t.minRecentlyAdded) return emptyList()
+        return listOf(
+            Suggestion(
+                "Recently Added",
+                ProgrammingSource.RecentlyAdded(providerId = server),
+                glyph("sparkles"),
+                OrderingMode.SEQUENTIAL,
+                null,
+                "Newest movies and episodes, in the order they were added",
+            ),
+        )
     }
 
     /** One show, all its episodes, start to finish: the rerun channel, and the most asked-for kind. */
@@ -286,8 +310,6 @@ object SuggestionRules {
     private fun glyphFor(genres: List<String>, fallback: String): String =
         genres.firstNotNullOfOrNull { GENRE_GLYPHS[it.lowercase()] } ?: fallback
 
-    private fun glyph(name: String) = ChannelIcon.Glyph(name)
-
     const val SMALL_LIBRARY = 40
     private const val MAX_RERUNS = 4
     private const val MAX_COLLECTIONS = 4
@@ -338,3 +360,5 @@ object SuggestionRules {
         "western" to "mountain", "history" to "history", "food" to "chef-hat", "cooking" to "chef-hat", "news" to "newspaper",
     )
 }
+
+private fun glyph(name: String) = ChannelIcon.Glyph(name)

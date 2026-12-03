@@ -38,7 +38,7 @@ class PlexFixtureServer : AutoCloseable {
                 return when {
                     forced != null -> MockResponse().setResponseCode(forced)
                     url == null -> notFound()
-                    else -> respond(url.encodedPath, url.queryParameter("type"), request.method)
+                    else -> respond(url.encodedPath, url.queryParameter("type"), request.method, request)
                 }
             }
         }
@@ -58,13 +58,18 @@ class PlexFixtureServer : AutoCloseable {
         "/library/sections/1/collections" to "section-1-collections",
         "/library/sections/2/collections" to "empty",
         "/library/collections/301/children" to "collection-301-children",
+        "/library/collections/302/children" to "collection-302-children",
+        "/library/recentlyAdded" to "recently-added",
+        "/library/sections/1/recentlyAdded" to "recently-added",
+        "/library/metadata/5010/children" to "season-5010-children",
         "/playlists" to "playlists",
         "/playlists/401/items" to "playlist-401-items",
         "/api/v2/pins" to "plextv-pin-created",
         "/api/v2/resources" to "plextv-resources",
     )
 
-    private fun respond(path: String, type: String?, method: String?): MockResponse {
+    private fun respond(path: String, type: String?, method: String?, request: RecordedRequest): MockResponse {
+        if (path.endsWith("/recentlyAdded")) return recentlyAdded(request)
         val key = if (type != null && path.endsWith("/all")) "$path?type=$type" else path
         val fixture = when {
             path == "/api/v2/pins/987654" -> if (pinClaimed) "plextv-pin-claimed" else "plextv-pin-created"
@@ -76,6 +81,30 @@ class PlexFixtureServer : AutoCloseable {
             fixture != null -> ok(load(fixture))
             else -> dynamic(path)
         }
+    }
+
+    /** Honors hub paging so albums and photos on page 1 do not hide movies on page 2. */
+    private fun recentlyAdded(request: RecordedRequest): MockResponse {
+        val metadata = json.parseToJsonElement(load("recently-added"))
+            .jsonObject["MediaContainer"]!!
+            .jsonObject["Metadata"]
+            ?.jsonArray
+            ?: JsonArray(emptyList())
+        val start = request.getHeader("X-Plex-Container-Start")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val pageSize = request.getHeader("X-Plex-Container-Size")?.toIntOrNull()
+        val slice = if (pageSize == null) metadata.drop(start) else metadata.drop(start).take(pageSize.coerceAtLeast(0))
+        val body = buildJsonObject {
+            put(
+                "MediaContainer",
+                buildJsonObject {
+                    put("size", JsonPrimitive(slice.size))
+                    put("totalSize", JsonPrimitive(metadata.size))
+                    put("offset", JsonPrimitive(start))
+                    put("Metadata", JsonArray(slice))
+                },
+            )
+        }
+        return ok(body.toString())
     }
 
     private fun dynamic(path: String): MockResponse = when {

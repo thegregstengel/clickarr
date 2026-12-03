@@ -95,6 +95,40 @@ class JellyfinProviderContractTest : MediaProviderContractTest() {
     }
 
     @Test
+    fun `recently added asks for the newest movies and episodes, and can stay inside one library`() = runTest {
+        val p = jellyfin()
+        val newest = p.resolve(ProgrammingSource.RecentlyAdded(providerId, limit = 3)).value()
+        newest.size shouldBe 3
+        newest.forEach { (it.runtime.isPositive()) shouldBe true }
+        val url = fixtures.requests.last().requestUrl!!
+        url.encodedPath shouldBe "/Items"
+        url.queryParameter("userId") shouldBe "user-viewer"
+        url.queryParameter("includeItemTypes") shouldBe "Movie,Episode"
+        url.queryParameter("recursive") shouldBe "true"
+        url.queryParameter("sortBy") shouldBe "DateCreated"
+        url.queryParameter("sortOrder") shouldBe "Descending"
+        url.queryParameter("limit") shouldBe "3"
+        url.queryParameter("fields") shouldBe "Genres,Studios,Overview,ProductionYear,PremiereDate,MediaSources"
+        url.queryParameter("parentId") shouldBe null
+
+        p.resolve(ProgrammingSource.RecentlyAdded(providerId, library = ref("lib-movies"), limit = 2)).value()
+        val scoped = fixtures.requests.last().requestUrl!!
+        scoped.queryParameter("parentId") shouldBe "lib-movies"
+        scoped.queryParameter("sortBy") shouldBe "DateCreated"
+        scoped.queryParameter("sortOrder") shouldBe "Descending"
+        scoped.queryParameter("includeItemTypes") shouldBe "Movie,Episode"
+        scoped.queryParameter("limit") shouldBe "2"
+    }
+
+    @Test
+    fun `a library leaves out titles that belong to an excluded collection`() = runTest {
+        val ids = jellyfin().resolve(
+            ProgrammingSource.Library(ref("lib-movies"), MediaFilter(excludeCollections = setOf(ref("boxset-lotr")))),
+        ).value().map { it.ref.id.value }
+        ids shouldBe listOf("movie-bttf", "movie-goonies")
+    }
+
+    @Test
     fun `a collection keeps its order and a playlist resolves its entries`() = runTest {
         val p = jellyfin()
         p.collections(ref("lib-movies")).value().map { it.name } shouldBe listOf("The Lord of the Rings")

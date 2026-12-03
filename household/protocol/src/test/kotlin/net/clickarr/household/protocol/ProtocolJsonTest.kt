@@ -10,6 +10,7 @@ import net.clickarr.core.model.DeviceId
 import net.clickarr.core.model.HouseholdId
 import net.clickarr.core.model.LineupEntry
 import net.clickarr.core.model.LineupSnapshotId
+import net.clickarr.core.model.MediaFilter
 import net.clickarr.core.model.MediaRef
 import net.clickarr.core.model.NativeItemId
 import net.clickarr.core.model.ProgrammingSource
@@ -67,6 +68,35 @@ class ProtocolJsonTest {
     fun `unknown fields are ignored so newer coordinators do not break older members`() {
         val json = """{"type":"revision","revision":9,"futureField":"ignored"}"""
         ProtocolJson.decodeFromString(Event.serializer(), json) shouldBe Event.RevisionChanged(9)
+    }
+
+    @Test
+    fun `recently added sources and media filters round-trip, and older filters still decode`() {
+        val provider = ProviderId("plex-1")
+        val source = ProgrammingSource.RecentlyAdded(
+            providerId = provider,
+            library = MediaRef(provider, NativeItemId("1")),
+            limit = 25,
+        )
+        val sourceJson = ProtocolJson.encodeToString(ProgrammingSource.serializer(), source)
+        sourceJson shouldContain "\"type\":\"recently_added\""
+        ProtocolJson.decodeFromString(ProgrammingSource.serializer(), sourceJson) shouldBe source
+
+        val filter = MediaFilter(
+            yearFrom = 1990,
+            yearTo = 1999,
+            excludeCollections = setOf(MediaRef(provider, NativeItemId("301"))),
+        )
+        val filterJson = ProtocolJson.encodeToString(MediaFilter.serializer(), filter)
+        ProtocolJson.decodeFromString(MediaFilter.serializer(), filterJson) shouldBe filter
+
+        val legacy = """{"genres":["Comedy"],"decadeStart":1980,"decades":[1980]}"""
+        ProtocolJson.decodeFromString(MediaFilter.serializer(), legacy) shouldBe MediaFilter(
+            genres = setOf("Comedy"),
+            decadeStart = 1980,
+            decades = setOf(1980),
+        )
+        ProtocolJson.decodeFromString(MediaFilter.serializer(), "{}") shouldBe MediaFilter()
     }
 
     @Test

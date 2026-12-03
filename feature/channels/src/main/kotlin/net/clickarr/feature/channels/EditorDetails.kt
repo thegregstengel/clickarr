@@ -61,6 +61,13 @@ private fun DetailsFields(d: EditorDraft, vm: EditorViewModel) {
             color = ClickarrColors.TextSecondary,
         )
     }
+    if (d.source is ProgrammingSource.RecentlyAdded) {
+        Text(
+            "Updates automatically with your latest movies and episodes.",
+            style = ClickarrTextStyles.Caption,
+            color = ClickarrColors.TextMuted,
+        )
+    }
     Text("Name", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
     Row(
         Modifier
@@ -161,14 +168,15 @@ private fun DetailsActions(d: EditorDraft, vm: EditorViewModel) {
             color = ClickarrColors.TextMuted,
         )
     } else {
-        EditActions(editing, vm)
+        EditActions(d, vm)
     }
 }
 
 /** Edit actions wrap so Refresh, Edit, Add, Restart, Save, and Delete all stay on a 1080p screen. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EditActions(editing: Channel, vm: EditorViewModel) {
+private fun EditActions(d: EditorDraft, vm: EditorViewModel) {
+    val editing = d.editing ?: return
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -176,7 +184,9 @@ private fun EditActions(editing: Channel, vm: EditorViewModel) {
     ) {
         Button(onClick = { vm.act(EditAction.REFRESH_LINEUP) }) { Text("Refresh Lineup") }
         if (editing.holiday == null) {
-            Button(onClick = vm::editSelections) { Text("Edit Selections") }
+            if (d.source !is ProgrammingSource.RecentlyAdded) {
+                Button(onClick = vm::editSelections) { Text("Edit Selections") }
+            }
             Button(onClick = { vm.onSources(SourcesUiAction.AddSource) }) { Text("Add source") }
         }
         if (editing.order == OrderingMode.SEQUENTIAL) {

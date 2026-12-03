@@ -4,7 +4,10 @@ import kotlinx.datetime.LocalDate
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.MediaFilter
 import net.clickarr.core.model.MediaItem
+import net.clickarr.core.model.MediaRef
 import net.clickarr.core.model.Movie
+import net.clickarr.core.model.Playable
+import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.core.model.Show
 import net.clickarr.core.model.decadeSet
 
@@ -57,20 +60,41 @@ fun mimeFor(container: String?): String? = when (container?.lowercase()) {
     else -> null
 }
 
-/** Client-side evaluation of a MediaFilter against normalized items (proposal 6.2: no tag-id round trips). */
+/**
+ * Client-side evaluation of a MediaFilter against normalized items (proposal 6.2: no tag-id round trips).
+ * A missing year fails a decade or year bound. A decade and a year range both have to match.
+ */
 fun MediaFilter.matches(item: MediaItem): Boolean = predicates().all { it(item) }
+
+/**
+ * Drops playables that belong to [excludeCollections]. An empty set makes no extra requests.
+ * If any collection cannot be resolved, the failure is returned as-is so a deleted collection
+ * does not silently leave its titles in the channel.
+ */
+suspend fun <T : Playable> MediaProvider.applyExclusionCollections(
+    items: List<T>,
+    excludeCollections: Set<MediaRef>,
+): Outcome<List<T>> {
+    if (excludeCollections.isEmpty()) return Outcome.Success(items)
+    return collectAll(excludeCollections.toList()) { ref ->
+        resolve(ProgrammingSource.Collection(ref))
+    }.map { excludedItems ->
+        val excluded = excludedItems.map { it.ref }.toSet()
+        items.filterNot { it.ref in excluded }
+    }
+}
 
 private fun MediaFilter.predicates(): List<(MediaItem) -> Boolean> = buildList {
     if (genres.isNotEmpty()) add { it.genres.any { g -> genres.any { wanted -> wanted.equals(g, ignoreCase = true) } } }
     val decades = decadeSet()
     if (decades.isNotEmpty()) {
         add { item ->
-            val year = item.year ?: -1
-            decades.any { d -> year in d until d + 10 }
+            val year = item.year
+            year != null && decades.any { start -> year in start until start + DECADE_YEARS }
         }
     }
-    yearFrom?.let { from -> add { (it.year ?: Int.MIN_VALUE) >= from } }
-    yearTo?.let { to -> add { (it.year ?: Int.MAX_VALUE) <= to } }
+    yearFrom?.let { from -> add { item -> val year = item.year; year != null && year >= from } }
+    yearTo?.let { to -> add { item -> val year = item.year; year != null && year <= to } }
     if (studios.isNotEmpty()) add { it.studioOrNull().matchesAny(studios) }
     if (networks.isNotEmpty()) add { (it as? Show)?.network.matchesAny(networks) }
     if (contentRatings.isNotEmpty()) add { it.contentRating.matchesAny(contentRatings) }
@@ -90,3 +114,4 @@ fun parseIsoDate(raw: String?): LocalDate? {
 }
 
 private const val ISO_DATE_LENGTH = 10
+private const val DECADE_YEARS = 10
