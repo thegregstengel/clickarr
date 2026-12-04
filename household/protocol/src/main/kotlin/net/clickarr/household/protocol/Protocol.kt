@@ -5,6 +5,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import net.clickarr.core.model.Channel
+import net.clickarr.core.model.ChannelGroup
 import net.clickarr.core.model.ChannelId
 import net.clickarr.core.model.DeviceId
 import net.clickarr.core.model.HouseholdId
@@ -99,6 +100,14 @@ sealed interface Command {
     @Serializable
     @SerialName("setFavorite")
     data class SetFavorite(val channelId: ChannelId, val favorite: Boolean) : Command
+
+    /**
+     * Replace every channel group. Names are trimmed. A blank name, a name over 80 characters,
+     * or a repeated group id is rejected. Channel ids that are not in the household are dropped.
+     */
+    @Serializable
+    @SerialName("set_channel_groups")
+    data class SetChannelGroups(val groups: List<ChannelGroup>) : Command
 
     @Serializable
     @SerialName("renameHousehold")

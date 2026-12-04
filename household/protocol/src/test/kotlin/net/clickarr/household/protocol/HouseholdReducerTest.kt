@@ -8,6 +8,8 @@ import kotlinx.datetime.Instant
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.Channel
+import net.clickarr.core.model.ChannelGroup
+import net.clickarr.core.model.ChannelGroupId
 import net.clickarr.core.model.ChannelId
 import net.clickarr.core.model.DeviceId
 import net.clickarr.core.model.Holiday
@@ -183,5 +185,98 @@ class HouseholdReducerTest {
             lineups = valid.lineups + lineup(ChannelId("b")),
         )
         reducer.validateState(clash).shouldBeInstanceOf<ClickarrError.Invalid>()
+
+        val named = ChannelGroup(ChannelGroupId("g"), "n".repeat(80))
+        reducer.validateState(valid.copy(groups = listOf(named))) shouldBe null
+        val tooLong = named.copy(name = "n".repeat(81))
+        reducer.validateState(valid.copy(groups = listOf(tooLong))).shouldBeInstanceOf<ClickarrError.Invalid>()
+        val blank = named.copy(name = " ")
+        reducer.validateState(valid.copy(groups = listOf(blank))).shouldBeInstanceOf<ClickarrError.Invalid>()
+        val duplicate = listOf(named, named.copy(name = "Other"))
+        reducer.validateState(valid.copy(groups = duplicate)).shouldBeInstanceOf<ClickarrError.Invalid>()
+    }
+
+    @Test
+    fun `set channel groups creates, renames, reorders, and keeps only known channels`() {
+        val a = ChannelId("a")
+        val b = ChannelId("b")
+        val s = empty
+            .apply(Command.CreateChannel(channel("a", 10), lineup(a)))
+            .apply(Command.CreateChannel(channel("b", 11), lineup(b)))
+        val created = s.apply(
+            Command.SetChannelGroups(
+                listOf(
+                    ChannelGroup(ChannelGroupId("g1"), "  Comedy  ", setOf(a, ChannelId("missing"))),
+                    ChannelGroup(ChannelGroupId("g2"), "Drama", setOf(b)),
+                ),
+            ),
+        )
+        created.revision shouldBe s.revision + 1
+        created.groups.map { it.name } shouldContainExactly listOf("Comedy", "Drama")
+        created.groups[0].channelIds shouldBe setOf(a)
+        created.groups[1].channelIds shouldBe setOf(b)
+
+        val renamed = created.apply(
+            Command.SetChannelGroups(listOf(created.groups[0].copy(name = "Sitcoms"), created.groups[1])),
+        )
+        renamed.groups.map { it.name } shouldContainExactly listOf("Sitcoms", "Drama")
+
+        val reordered = renamed.apply(Command.SetChannelGroups(listOf(renamed.groups[1], renamed.groups[0])))
+        reordered.groups.map { it.id.value } shouldContainExactly listOf("g2", "g1")
+
+        val members = reordered.apply(
+            Command.SetChannelGroups(
+                listOf(
+                    reordered.groups[0].copy(channelIds = setOf(a, b)),
+                    reordered.groups[1].copy(channelIds = emptySet()),
+                ),
+            ),
+        )
+        members.groups[0].channelIds shouldBe setOf(a, b)
+        members.groups[1].channelIds shouldBe emptySet()
+    }
+
+    @Test
+    fun `set channel groups rejects a blank name, a long name, a blank id, and a duplicate id`() {
+        val a = ChannelId("a")
+        val s = empty.apply(Command.CreateChannel(channel("a", 10), lineup(a)))
+        val id = ChannelGroupId("g1")
+        val accepted = reducer.apply(s, Command.SetChannelGroups(listOf(ChannelGroup(id, "n".repeat(80)))), now)
+        accepted.shouldBeInstanceOf<Outcome.Success<HouseholdState>>()
+        accepted.value.groups.single().name shouldBe "n".repeat(80)
+
+        reducer.apply(s, Command.SetChannelGroups(listOf(ChannelGroup(id, "   "))), now)
+            .shouldBeInstanceOf<Outcome.Failure>().error.shouldBeInstanceOf<ClickarrError.Invalid>()
+        reducer.apply(s, Command.SetChannelGroups(listOf(ChannelGroup(id, "n".repeat(81)))), now)
+            .shouldBeInstanceOf<Outcome.Failure>().error.shouldBeInstanceOf<ClickarrError.Invalid>()
+        reducer.apply(s, Command.SetChannelGroups(listOf(ChannelGroup(ChannelGroupId(" "), "Ok"))), now)
+            .shouldBeInstanceOf<Outcome.Failure>().error.shouldBeInstanceOf<ClickarrError.Invalid>()
+        reducer.apply(s, Command.SetChannelGroups(listOf(ChannelGroup(id, "One", setOf(a)), ChannelGroup(id, "Two"))), now)
+            .shouldBeInstanceOf<Outcome.Failure>().error.shouldBeInstanceOf<ClickarrError.Invalid>()
+        s.groups shouldBe emptyList()
+        s.revision shouldBe 1
+    }
+
+    @Test
+    fun `deleting a channel strips it from favorites and every group`() {
+        val a = ChannelId("a")
+        val b = ChannelId("b")
+        val s = empty
+            .apply(Command.CreateChannel(channel("a", 10), lineup(a)))
+            .apply(Command.CreateChannel(channel("b", 11), lineup(b)))
+            .apply(Command.SetFavorite(a, true))
+            .apply(
+                Command.SetChannelGroups(
+                    listOf(
+                        ChannelGroup(ChannelGroupId("g1"), "One", setOf(a, b)),
+                        ChannelGroup(ChannelGroupId("g2"), "Two", setOf(a)),
+                        ChannelGroup(ChannelGroupId("g3"), "Three", setOf(b)),
+                    ),
+                ),
+            )
+        val after = s.apply(Command.DeleteChannel(a))
+        after.favorites shouldBe emptySet()
+        after.channels.map { it.id } shouldContainExactly listOf(b)
+        after.groups.map { it.channelIds } shouldBe listOf(setOf(b), emptySet(), setOf(b))
     }
 }

@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import net.clickarr.core.model.ChannelGroup
+import net.clickarr.data.ChannelGroupRepository
 import net.clickarr.data.ChannelRepository
 import kotlinx.datetime.Instant
 import net.clickarr.core.common.Clock
@@ -27,6 +29,7 @@ class AppViewModel @Inject constructor(
     private val registry: ProviderRegistry,
     private val household: HouseholdService,
     channels: ChannelRepository,
+    groupRepo: ChannelGroupRepository,
     prefs: DevicePrefs,
     timeSync: TimeSync,
     private val refresher: LineupRefresher,
@@ -44,6 +47,10 @@ class AppViewModel @Inject constructor(
     val uiScale: StateFlow<Float> = prefs.uiScale.stateIn(viewModelScope, SharingStarted.Eagerly, DevicePrefs.DEFAULT_UI_SCALE)
     val theme: StateFlow<String> = prefs.theme.stateIn(viewModelScope, SharingStarted.Eagerly, DevicePrefs.DEFAULT_THEME)
     val favoritesTab: StateFlow<Boolean> = prefs.favoritesTab.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    /** Named channel groups, in display order. Empty until the first list arrives. */
+    val groups: StateFlow<List<ChannelGroup>> = groupRepo.observe()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Whether any channel existed when the app came up; decides the first screen. */
     private val _hadChannelsAtStart = MutableStateFlow(false)

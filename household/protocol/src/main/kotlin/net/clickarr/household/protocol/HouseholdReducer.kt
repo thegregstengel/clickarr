@@ -2,6 +2,7 @@ package net.clickarr.household.protocol
 
 import net.clickarr.core.model.LineupSnapshot
 import net.clickarr.core.model.Channel
+import net.clickarr.core.model.ChannelGroup
 import net.clickarr.core.model.clashesWith
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Duration.Companion.hours
@@ -24,6 +25,7 @@ class HouseholdReducer {
             is Command.DeleteChannel -> deleteChannel(state, command)
             is Command.ReorderChannels -> reorderChannels(state, command)
             is Command.SetFavorite -> setFavorite(state, command)
+            is Command.SetChannelGroups -> setChannelGroups(state, command)
             is Command.RenameHousehold -> rename(state, command.name)
             is Command.RenameDevice -> renameDevice(state, command)
             is Command.RegisterServer -> Outcome.Success(
@@ -76,7 +78,7 @@ class HouseholdReducer {
 
     /**
      * Validate a full [HouseholdState] received from another TV or Google Drive before persisting it.
-     * Enforces the same channel and lineup bounds as individual commands.
+     * Enforces the same channel, lineup, and group bounds as individual commands.
      */
     fun validateState(state: HouseholdState): ClickarrError? {
         val byId = state.lineups.associateBy { it.id }
@@ -94,7 +96,7 @@ class HouseholdReducer {
             ) ?: firstProblem(shape(ch, lineup)) ?: firstProblem(shape(ch, pending))
             if (problem != null) return ClickarrError.Invalid(problem)
         }
-        return null
+        return groupProblem(state.groups)?.let { ClickarrError.Invalid(it) }
     }
 
     /**
@@ -116,8 +118,13 @@ class HouseholdReducer {
 
     private fun deleteChannel(state: HouseholdState, c: Command.DeleteChannel): Outcome<HouseholdState> {
         if (state.channels.none { it.id == c.channelId }) return notFound(c.channelId.value)
+        val groups = state.groups.map { group -> group.copy(channelIds = group.channelIds - c.channelId) }
         return Outcome.Success(
-            state.copy(channels = state.channels.filter { it.id != c.channelId }, favorites = state.favorites - c.channelId),
+            state.copy(
+                channels = state.channels.filter { it.id != c.channelId },
+                favorites = state.favorites - c.channelId,
+                groups = groups,
+            ),
         )
     }
 
@@ -128,6 +135,23 @@ class HouseholdReducer {
         if (state.channels.none { it.id == c.channelId }) return notFound(c.channelId.value)
         val favorites = if (c.favorite) state.favorites + c.channelId else state.favorites - c.channelId
         return Outcome.Success(state.copy(favorites = favorites))
+    }
+
+    /**
+     * Replace groups wholesale. Revision is bumped by [apply], the same way [setFavorite] is.
+     * Unknown channel ids are dropped so a deleted channel cannot linger in a group.
+     */
+    private fun setChannelGroups(state: HouseholdState, c: Command.SetChannelGroups): Outcome<HouseholdState> {
+        val known = state.channels.map { it.id }.toSet()
+        val seen = HashSet<String>(c.groups.size)
+        val normalized = ArrayList<ChannelGroup>(c.groups.size)
+        for (group in c.groups) {
+            val name = group.name.trim()
+            val problem = groupProblem(listOf(group.copy(name = name)), seen)
+            if (problem != null) return invalid(problem)
+            normalized += group.copy(name = name, channelIds = group.channelIds.filter { it in known }.toSet())
+        }
+        return Outcome.Success(state.copy(groups = normalized))
     }
 
     private fun rename(state: HouseholdState, name: String): Outcome<HouseholdState> {
@@ -157,3 +181,21 @@ private const val MAX_NAME = 80
 private const val MAX_ENTRIES = 5_000
 private val MIN_ROUNDING = 1.seconds
 private val MAX_ROUNDING = 6.hours
+
+/**
+ * First group that breaks a bound, or null when every group is acceptable.
+ * [seen] collects ids so a repeated id fails. Callers that trim names should trim before calling.
+ */
+private fun groupProblem(groups: List<ChannelGroup>, seen: MutableSet<String> = HashSet(groups.size)): String? {
+    for (group in groups) {
+        val problem = when {
+            group.id.value.isBlank() -> "Group id cannot be blank"
+            group.name.isBlank() -> "Group name cannot be blank"
+            group.name.length > MAX_NAME -> "Group name is too long"
+            !seen.add(group.id.value) -> "Duplicate group id ${group.id.value}"
+            else -> null
+        }
+        if (problem != null) return problem
+    }
+    return null
+}
