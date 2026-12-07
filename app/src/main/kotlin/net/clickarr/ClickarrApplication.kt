@@ -3,8 +3,11 @@ package net.clickarr
 import android.app.Application
 import android.util.Log as AndroidLog
 import dagger.hilt.android.HiltAndroidApp
+import java.io.File
+import java.util.concurrent.Executors
 import net.clickarr.core.common.Log
 import net.clickarr.core.common.Redact
+import net.clickarr.core.common.RollingLogFile
 
 @HiltAndroidApp
 class ClickarrApplication : Application() {
@@ -22,5 +25,15 @@ class ClickarrApplication : Application() {
             AndroidLog.println(priority, "Clickarr/$tag", text)
         }
         Log.minLevel = if (BuildConfig.DEBUG) Log.Level.VERBOSE else Log.Level.INFO
+        val logFile = RollingLogFile(File(cacheDir, DIAGNOSTICS_LOG_FILE))
+        val logExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "clickarr-log").apply { isDaemon = true }
+        }
+        logExecutor.execute { Log.seed(logFile.load()) }
+        Log.entryListener = { entry -> logExecutor.execute { logFile.append(entry) } }
+    }
+
+    companion object {
+        private const val DIAGNOSTICS_LOG_FILE = "clickarr-diagnostics.log"
     }
 }

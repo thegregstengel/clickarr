@@ -7,6 +7,7 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ### Added
 
+- Settings, Diagnostics: rebuilt the Diagnostics screen with D-pad scrollable logs (newest first, with timestamps and root-cause exception details), category filters (**All**, **Warnings & errors**, **Playback**, **Sync**), inline text search, a separate **System & channels** tab, persistent rolling log storage across restarts, and an opt-in **View in browser** temporary local web viewer to search, copy, or download redacted diagnostics from a phone or computer on the same network.
 - Player: added pause, resume, and **Jump to Live**. Pause holds the current program, including when that hold slips behind the live schedule. Jump to Live tunes the channel back to the schedule (#16).
 - Guide: the channel that is playing stays on screen in a 16:9 inset above the grid while you browse the Guide or Favorites. Choosing the current channel returns to full screen without tuning again. Choosing another channel tunes that channel and opens full screen (#21).
 - Custom channel Library picker: added a **Years** range and **Exclude** collections, so a library channel can keep a release-year window and leave selected collections out of the schedule (#50).

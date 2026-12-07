@@ -32,10 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
@@ -128,12 +125,24 @@ private fun SettingsBody(
     }
     Row(Modifier.fillMaxSize()) {
         SettingsNavRail(shown, firstEnabled, connected, sectionFocus, focus.exit, onSection)
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(shown.label, style = ClickarrTextStyles.ScreenTitle)
-            SettingsPane(shown, park, appVersion, appVersionCode, actions, channelsEntry, viewModel)
+        if (shown == SettingsSection.DIAGNOSTICS) {
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(shown.label, style = ClickarrTextStyles.ScreenTitle)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    DiagnosticsPane()
+                }
+            }
+        } else {
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(shown.label, style = ClickarrTextStyles.ScreenTitle)
+                SettingsPane(shown, park, appVersion, appVersionCode, actions, channelsEntry, viewModel)
+            }
         }
     }
 }
@@ -188,7 +197,7 @@ private fun SettingsPane(
         SettingsSection.CHANNELS -> ChannelsPane(viewModel, actions, park, entryFocus = channelsEntry)
         SettingsSection.PLAYBACK -> PlaybackPane()
         SettingsSection.SYNC -> SyncPane()
-        SettingsSection.DIAGNOSTICS -> DiagnosticsPane(viewModel)
+        SettingsSection.DIAGNOSTICS -> DiagnosticsPane()
         SettingsSection.ABOUT -> AboutPane(appVersion, appVersionCode, viewModel, actions)
     }
 }
@@ -246,21 +255,6 @@ private val CLOCKS = listOf(
 
 private fun zoneOptions(): List<PickerOption<String?>> =
     listOf(PickerOption<String?>(null, "Device", AppTime.zone.id)) + ZONES.map { (label, id) -> PickerOption<String?>(id, label, id) }
-
-@Composable
-private fun DiagnosticsPane(vm: SettingsViewModel) {
-    LaunchedEffect(Unit) { vm.loadDiagnostics() }
-    val d by vm.diagnostics.collectAsState()
-    Caption("Everything a bug report needs. Tokens are never included.")
-    Button(onClick = vm::loadDiagnostics) { Text("Refresh") }
-    // Plain column: the pane already scrolls vertically, and a lazy list cannot live inside that.
-    val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp, color = ClickarrColors.TextPrimary)
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        d.lines.forEach { Text(it, style = mono) }
-        Label("Recent log")
-        d.log.forEach { Text(it, style = mono.copy(color = ClickarrColors.TextSecondary)) }
-    }
-}
 
 @Composable
 private fun AboutPane(appVersion: String, appVersionCode: Int, vm: SettingsViewModel, actions: SettingsActions) {

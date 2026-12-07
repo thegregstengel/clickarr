@@ -125,7 +125,7 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
                 }
             }
             .build()
-        Log.d(TAG) { "load ${Redact.apply(source.url)} at ${source.startAt}" }
+        Log.i(TAG) { "load ${Redact.apply(source.url)} at ${source.startAt}" }
         player.setMediaItem(item, source.startAt.inWholeMilliseconds)
         player.prepare()
     }
