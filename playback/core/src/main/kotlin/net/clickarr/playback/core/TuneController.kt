@@ -73,6 +73,7 @@ class TuneController(
     private var sessionJob: Job? = null
     private var currentSource: PlaybackSource? = null
     private var currentProvider: MediaProvider? = null
+    private val prewarm = PrewarmBuffer(scope)
     private var activeLoadId: Long = -1L
     private var transcodeFallbackUsed = false
     private var reconnects = 0
@@ -138,6 +139,7 @@ class TuneController(
         transcodeFallbackUsed = false
         tuneJob?.cancel()
         sessionJob?.cancel()
+        prewarm.release()
         clearHold()
         _state.update {
             it.copy(
@@ -163,6 +165,7 @@ class TuneController(
         transcodeFallbackUsed = false
         tuneJob?.cancel()
         sessionJob?.cancel()
+        prewarm.release()
         clearHold()
         // Drop the held program before the reload so a stale Ended event cannot advance the old slot.
         _state.update {
@@ -183,6 +186,7 @@ class TuneController(
         transcodeFallbackUsed = false
         tuneJob?.cancel()
         sessionJob?.cancel()
+        prewarm.release()
         clearHold()
         releaseCurrent()
         engine.stop()
@@ -306,7 +310,7 @@ class TuneController(
                 engine.stop()
                 _state.update { it.copy(status = TuneStatus.Filler, delivery = null) }
             }
-            waitForBoundary(current)
+            waitForBoundary(current, next)
             releaseCurrent()
             val advance = advanceAtBoundary(channel, lineup, next)
             channel = advance.first
@@ -320,17 +324,27 @@ class TuneController(
      * Wait until the slot ends. Paused or behind-live playback is not cut off at [Airing.end]:
      * the loop keeps ticking until jump to live, a channel change, or a fresh session cancels it,
      * or until the file ends while playing and the slot is still open.
+     * Pre-resolves [next]'s playback source shortly before the boundary so program transitions cut instantly.
      */
-    private suspend fun waitForBoundary(airing: Airing) {
+    private suspend fun waitForBoundary(airing: Airing, next: Airing?) {
+        var prewarmStarted = false
         while (true) {
             val s = _state.value
             val holding = s.status == TuneStatus.Paused || s.behindLive
-            if (!holding) {
+            if (holding) {
+                delay(driftInterval)
+            } else {
                 val remaining = airing.end - clock.now()
                 if (remaining <= Duration.ZERO) return
-                delay(minOf(remaining, driftInterval))
-            } else {
-                delay(driftInterval)
+                if (!prewarmStarted && next != null && remaining <= PREWARM_LEAD) {
+                    prewarmStarted = true
+                    prewarm.start(next, providers(next.entry.ref.provider), profile, captions(), playbackChoice()) {
+                        _state.value.next == next && _state.value.channel?.id == next.channelId
+                    }
+                }
+                val untilPrewarm = if (!prewarmStarted && next != null) remaining - PREWARM_LEAD else remaining
+                val step = minOf(remaining, driftInterval, untilPrewarm.coerceAtLeast(1.milliseconds))
+                delay(step.coerceAtLeast(1.milliseconds))
             }
             checkDrift(airing)
         }
@@ -361,19 +375,9 @@ class TuneController(
             ?: return Outcome.Failure(ClickarrError.Unsupported("No server for ${airing.entry.ref.provider.value}"))
         val cap = captions()
         val choice = playbackChoice()
-        val effectiveProfile = if (forceTranscode) {
-            profile.copy(containers = emptySet(), videoCodecs = emptySet(), supportsHevc = false)
-        } else {
-            profile
-        }
-        val first = provider.playbackSource(airing.entry.ref, effectiveProfile, offset, cap, choice)
-        val source = if (first is Outcome.Failure && first.error is ClickarrError.Unreachable) {
-            Log.w(TAG) { "playbackSource unreachable for ${airing.entry.title}, retrying once" }
-            delay(INITIAL_RETRY_DELAY)
-            provider.playbackSource(airing.entry.ref, effectiveProfile, offset, cap, choice)
-        } else {
-            first
-        }
+        val prewarmed = if (!forceTranscode && offset <= PREWARM_MAX_OFFSET) prewarm.take(airing) else null.also { prewarm.release() }
+        val source = prewarmed?.let { Outcome.Success(it) }
+            ?: resolvePlaybackSource(provider, airing, profile, offset, cap, choice, forceTranscode)
         return when (source) {
             is Outcome.Success -> {
                 currentSource = source.value
@@ -539,7 +543,8 @@ class TuneController(
         /** Enough for a flaky HLS segment run without sticking on Unavailable for the rest of a long film. */
         private const val MAX_RECONNECTS = 4
         private val RECONNECT_DELAY = 2.seconds
-        private val INITIAL_RETRY_DELAY = 1500.milliseconds
+        private val PREWARM_LEAD = 12.seconds
+        private val PREWARM_MAX_OFFSET = 5.seconds
 
         /** Drops further apart than this are separate incidents, each with its own reconnect attempts. */
         private val reconnectWindow = 5.minutes
@@ -596,3 +601,77 @@ sealed interface TuneStatus {
 
 private fun PlayerEvent.Error.canFallbackToTranscode(alreadyUsed: Boolean, s: TuneState): Boolean =
     fallbackToTranscode && !alreadyUsed && s.channel != null
+
+private suspend fun resolvePlaybackSource(
+    provider: MediaProvider,
+    airing: Airing,
+    profile: DeviceProfile,
+    offset: Duration,
+    cap: CaptionRequest?,
+    choice: PlaybackChoice?,
+    forceTranscode: Boolean,
+): Outcome<PlaybackSource> {
+    val effectiveProfile = if (forceTranscode) {
+        profile.copy(containers = emptySet(), videoCodecs = emptySet(), supportsHevc = false)
+    } else {
+        profile
+    }
+    val first = provider.playbackSource(airing.entry.ref, effectiveProfile, offset, cap, choice)
+    if (first is Outcome.Failure && first.error is ClickarrError.Unreachable) {
+        Log.w("Tune") { "playbackSource unreachable for ${airing.entry.title}, retrying once" }
+        delay(1500.milliseconds)
+        return provider.playbackSource(airing.entry.ref, effectiveProfile, offset, cap, choice)
+    }
+    return first
+}
+
+private class PrewarmBuffer(private val scope: CoroutineScope) {
+    private var airing: Airing? = null
+    private var source: PlaybackSource? = null
+    private var provider: MediaProvider? = null
+
+    fun start(
+        next: Airing,
+        p: MediaProvider?,
+        profile: DeviceProfile,
+        cap: CaptionRequest?,
+        choice: PlaybackChoice?,
+        stillValid: () -> Boolean,
+    ) {
+        p ?: return
+        scope.launch {
+            val result = p.playbackSource(next.entry.ref, profile, Duration.ZERO, cap, choice)
+            if (result is Outcome.Success) {
+                if (stillValid()) {
+                    release()
+                    airing = next
+                    source = result.value
+                    provider = p
+                } else {
+                    p.endPlayback(result.value)
+                }
+            }
+        }
+    }
+
+    fun take(target: Airing): PlaybackSource? {
+        if (airing != target) {
+            release()
+            return null
+        }
+        val out = source
+        airing = null
+        source = null
+        provider = null
+        return out
+    }
+
+    fun release() {
+        val src = source ?: return
+        val p = provider
+        airing = null
+        source = null
+        provider = null
+        if (p != null) scope.launch { p.endPlayback(src) }
+    }
+}

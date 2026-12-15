@@ -93,9 +93,15 @@ private fun LibraryMain(s: EditorStep.PickLibrary, vm: EditorViewModel) {
     val clearFocus = remember { FocusRequester() }
     val createFocus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
-    val canCreate = EditorLibraryOps.canCreate(s)
-    val pickedVisible = EditorLibraryOps.visibleSelected(s)
-    val canSelectAll = filtered.isNotEmpty() && filtered.any { it.ref !in s.selected }
+    val pickedVisible = remember(filtered, s.selected) {
+        filtered.filter { it.ref in s.selected }
+    }
+    val canCreate = remember(s.pane, s.filter, pickedVisible) {
+        s.pane == LibraryPane.MAIN && (EditorLibraryOps.hasFilter(s.filter) || pickedVisible.isNotEmpty())
+    }
+    val canSelectAll = remember(filtered, s.selected) {
+        filtered.isNotEmpty() && filtered.any { it.ref !in s.selected }
+    }
     val canClear = s.selected.isNotEmpty()
     val railFocus = when {
         canSelectAll -> selectAllFocus

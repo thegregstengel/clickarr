@@ -26,7 +26,6 @@ import net.clickarr.data.InstallEvents
 import net.clickarr.data.ProviderRegistry
 import net.clickarr.data.TimeSync
 import net.clickarr.data.UpdateChecker
-import net.clickarr.provider.api.DeviceProfile
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -34,7 +33,6 @@ class SettingsViewModel @Inject constructor(
     private val channels: ChannelRepository,
     private val prefs: DevicePrefs,
     private val clock: Clock,
-    val profile: DeviceProfile,
     private val updates: UpdateChecker,
     private val timeSync: TimeSync,
 ) : ViewModel() {

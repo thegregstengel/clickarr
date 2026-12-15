@@ -1,10 +1,12 @@
 package net.clickarr.feature.guide
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
@@ -57,8 +60,10 @@ class GuideViewModel @Inject constructor(
     private val prefs: DevicePrefs,
     private val registry: ProviderRegistry,
 ) : ViewModel() {
+    @Immutable
     data class Row(val channel: Channel, val airings: List<Airing>)
 
+    @Immutable
     data class Window(
         val from: Instant,
         val to: Instant,
@@ -80,6 +85,7 @@ class GuideViewModel @Inject constructor(
     val window: StateFlow<Window?> = _window.asStateFlow()
 
     /** What the preview card shows for the focused program: synopsis, original air/release date, rating, and thumbnail. */
+    @Immutable
     data class Preview(
         val ref: MediaRef,
         val summary: String?,
@@ -100,13 +106,13 @@ class GuideViewModel @Inject constructor(
     /** Called as focus moves; waits a moment so a fast scroll does not fire a request per cell. */
     fun focus(airing: Airing) {
         val ref = airing.entry.ref
+        previewJob?.cancel()
         val cached = previews[ref]
         if (cached != null) {
             _preview.value = cached
             return
         }
         _preview.value = null
-        previewJob?.cancel()
         previewJob = viewModelScope.launch {
             delay(PREVIEW_DEBOUNCE_MS)
             val provider = registry.get(ref.provider) ?: return@launch
@@ -174,11 +180,16 @@ class GuideViewModel @Inject constructor(
         val visible = channels.filter { it.inSeason(today) }.sortedBy { it.number }
         val activeIds = visible.map { it.lineup }.toSet()
         lineups.keys.retainAll(activeIds)
-        val rows = visible.map { ch ->
-            val lineup = lineups[ch.lineup] ?: repository.lineup(ch.lineup)?.also { lineups[ch.lineup] = it }
-            Row(ch, lineup?.let { strategy.airingsBetween(ch, it, from, to) } ?: emptyList())
+        val resolved = visible.map { ch ->
+            ch to (lineups[ch.lineup] ?: repository.lineup(ch.lineup)?.also { lineups[ch.lineup] = it })
         }
-        _window.value = Window(from, to, now, rows, prefs.lastChannelId.first(), favorites, groups)
+        val rows = withContext(Dispatchers.Default) {
+            resolved.map { (ch, lineup) ->
+                Row(ch, lineup?.let { strategy.airingsBetween(ch, it, from, to) } ?: emptyList())
+            }
+        }
+        val currentId = prefs.lastChannelId.first()
+        _window.value = Window(from, to, now, rows, currentId, favorites, groups)
     }
 
     fun toggleFavorite(id: ChannelId) {

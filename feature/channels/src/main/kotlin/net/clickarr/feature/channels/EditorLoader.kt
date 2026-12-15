@@ -1,5 +1,7 @@
 package net.clickarr.feature.channels
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.common.titleSortKey
@@ -130,7 +132,14 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
             else -> allPages { p.shows(lib.ref, it) }.map { shows -> shows.map(::fromShow) }
         }
         return when (outcome) {
-            is Outcome.Success -> Outcome.Success(outcome.value.sortedBy { titleSortKey(it.title) })
+            is Outcome.Success -> Outcome.Success(
+                withContext(Dispatchers.Default) {
+                    outcome.value
+                        .map { it to titleSortKey(it.title) }
+                        .sortedBy { it.second }
+                        .map { it.first }
+                },
+            )
             is Outcome.Failure -> outcome
         }
     }

@@ -38,8 +38,9 @@ class AppViewModel @Inject constructor(
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
-    val hasServer: StateFlow<Boolean> = registry.providers.map { it.isNotEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    /** Set synchronously before [_ready] so startup never races an async StateFlow collector into Routes.SETUP. */
+    private val _hasServer = MutableStateFlow(false)
+    val hasServer: StateFlow<Boolean> = _hasServer.asStateFlow()
 
     val channelCount: StateFlow<Int> = channels.channels.map { it.size }
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
@@ -61,7 +62,11 @@ class AppViewModel @Inject constructor(
     init {
         timeSync.start(viewModelScope)
         viewModelScope.launch {
+            registry.providers.collect { _hasServer.value = it.isNotEmpty() }
+        }
+        viewModelScope.launch {
             registry.load()
+            _hasServer.value = registry.providers.value.isNotEmpty()
             _hadChannelsAtStart.value = channels.channels.first().isNotEmpty()
             _ready.value = true
             household.start()

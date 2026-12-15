@@ -1,5 +1,10 @@
 package net.clickarr.provider.api
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.LocalDate
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.MediaFilter
@@ -51,6 +56,32 @@ suspend fun <I, T> collectAll(inputs: List<I>, fetch: suspend (I) -> Outcome<Lis
     return Outcome.Success(out)
 }
 
+/**
+ * Bounded-concurrency [fetch] preserving input order so multi-show channels resolve in parallel without
+ * overwhelming a home NAS. Stops and returns the first failure in input order.
+ */
+suspend fun <I, T> collectAllConcurrent(
+    inputs: List<I>,
+    parallelism: Int = DEFAULT_PARALLELISM,
+    fetch: suspend (I) -> Outcome<List<T>>,
+): Outcome<List<T>> {
+    if (inputs.size <= 1) return collectAll(inputs, fetch)
+    val gate = Semaphore(parallelism.coerceAtLeast(1))
+    val results = coroutineScope {
+        inputs.map { input ->
+            async { gate.withPermit { fetch(input) } }
+        }.awaitAll()
+    }
+    val out = ArrayList<T>()
+    for (r in results) {
+        when (r) {
+            is Outcome.Success -> out += r.value
+            is Outcome.Failure -> return r
+        }
+    }
+    return Outcome.Success(out)
+}
+
 /** The MIME type a player expects for a container name as servers report it, or null to let the player sniff. */
 fun mimeFor(container: String?): String? = when (container?.lowercase()) {
     "mp4", "m4v" -> "video/mp4"
@@ -64,7 +95,23 @@ fun mimeFor(container: String?): String? = when (container?.lowercase()) {
  * Client-side evaluation of a MediaFilter against normalized items (proposal 6.2: no tag-id round trips).
  * A missing year fails a decade or year bound. A decade and a year range both have to match.
  */
-fun MediaFilter.matches(item: MediaItem): Boolean = predicates().all { it(item) }
+fun MediaFilter.matches(item: MediaItem): Boolean = matchesYears(item.year) && matchesTags(item)
+
+private fun MediaFilter.matchesYears(year: Int?): Boolean {
+    val decades = decadeSet()
+    val decadeOk = decades.isEmpty() || (year != null && decades.any { start -> year in start until start + DECADE_YEARS })
+    val fromOk = yearFrom == null || (year != null && year >= yearFrom!!)
+    val toOk = yearTo == null || (year != null && year <= yearTo!!)
+    return decadeOk && fromOk && toOk
+}
+
+private fun MediaFilter.matchesTags(item: MediaItem): Boolean {
+    val genreOk = genres.isEmpty() || item.genres.any { g -> genres.any { wanted -> wanted.equals(g, ignoreCase = true) } }
+    val studioOk = studios.isEmpty() || item.studioOrNull().matchesAny(studios)
+    val networkOk = networks.isEmpty() || (item as? Show)?.network.matchesAny(networks)
+    val ratingOk = contentRatings.isEmpty() || item.contentRating.matchesAny(contentRatings)
+    return genreOk && studioOk && networkOk && ratingOk
+}
 
 /**
  * Drops playables that belong to [excludeCollections]. An empty set makes no extra requests.
@@ -76,28 +123,12 @@ suspend fun <T : Playable> MediaProvider.applyExclusionCollections(
     excludeCollections: Set<MediaRef>,
 ): Outcome<List<T>> {
     if (excludeCollections.isEmpty()) return Outcome.Success(items)
-    return collectAll(excludeCollections.toList()) { ref ->
+    return collectAllConcurrent(excludeCollections.toList()) { ref ->
         resolve(ProgrammingSource.Collection(ref))
     }.map { excludedItems ->
         val excluded = excludedItems.map { it.ref }.toSet()
         items.filterNot { it.ref in excluded }
     }
-}
-
-private fun MediaFilter.predicates(): List<(MediaItem) -> Boolean> = buildList {
-    if (genres.isNotEmpty()) add { it.genres.any { g -> genres.any { wanted -> wanted.equals(g, ignoreCase = true) } } }
-    val decades = decadeSet()
-    if (decades.isNotEmpty()) {
-        add { item ->
-            val year = item.year
-            year != null && decades.any { start -> year in start until start + DECADE_YEARS }
-        }
-    }
-    yearFrom?.let { from -> add { item -> val year = item.year; year != null && year >= from } }
-    yearTo?.let { to -> add { item -> val year = item.year; year != null && year <= to } }
-    if (studios.isNotEmpty()) add { it.studioOrNull().matchesAny(studios) }
-    if (networks.isNotEmpty()) add { (it as? Show)?.network.matchesAny(networks) }
-    if (contentRatings.isNotEmpty()) add { it.contentRating.matchesAny(contentRatings) }
 }
 
 private fun MediaItem.studioOrNull(): String? = (this as? Movie)?.studio ?: (this as? Show)?.studio
@@ -115,3 +146,4 @@ fun parseIsoDate(raw: String?): LocalDate? {
 
 private const val ISO_DATE_LENGTH = 10
 private const val DECADE_YEARS = 10
+private const val DEFAULT_PARALLELISM = 6

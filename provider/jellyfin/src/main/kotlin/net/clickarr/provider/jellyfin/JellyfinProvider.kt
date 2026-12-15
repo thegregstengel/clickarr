@@ -35,6 +35,7 @@ import net.clickarr.provider.api.PlaybackState
 import net.clickarr.provider.api.allPages
 import net.clickarr.provider.api.applyExclusionCollections
 import net.clickarr.provider.api.collectAll
+import net.clickarr.provider.api.collectAllConcurrent
 import net.clickarr.provider.api.matches
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -139,7 +140,7 @@ class JellyfinProvider(
     }
 
     override suspend fun resolve(source: ProgrammingSource): Outcome<List<Playable>> = when (source) {
-        is ProgrammingSource.Shows -> collectAll(source.shows) { episodes(it) }
+        is ProgrammingSource.Shows -> collectAllConcurrent(source.shows) { episodes(it) }
         is ProgrammingSource.Library -> resolveLibrary(source)
         is ProgrammingSource.Collection -> playablesFrom(items("parentId" to source.ref.id.value, "fields" to PLAYABLE_FIELDS))
         is ProgrammingSource.Playlist ->
@@ -160,7 +161,7 @@ class JellyfinProvider(
                     .map { all -> all.filter { source.filter.matches(it) } }
                     .flatMap { filtered -> applyExclusionCollections(filtered, source.filter.excludeCollections) }
                 LibraryKind.SHOWS -> allPages { shows(source.library, it) }.flatMap { all ->
-                    collectAll(all.filter { source.filter.matches(it) }.map { it.ref }) { episodes(it) }
+                    collectAllConcurrent(all.filter { source.filter.matches(it) }.map { it.ref }) { episodes(it) }
                 }.flatMap { episodes -> applyExclusionCollections(episodes, source.filter.excludeCollections) }
                 LibraryKind.OTHER -> Outcome.Success(emptyList())
             }

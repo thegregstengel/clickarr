@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import net.clickarr.core.model.Airing
 import kotlinx.coroutines.flow.update
@@ -87,6 +88,12 @@ class PlayerViewModel @Inject constructor(
     )
 
     val tune: StateFlow<TuneState> = controller.state
+
+    /** Distinct `(hasChannel, isIdle)` pair for AppNav so 10-second position ticks never recompose the app root. */
+    val sessionActive: StateFlow<Pair<Boolean, Boolean>> = controller.state
+        .map { (it.channel != null) to (it.status == TuneStatus.Idle) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false to true)
 
     /** In-player Audio & video panel (gear on the overlay). */
     val streams = StreamOptionsController(
@@ -260,6 +267,7 @@ class PlayerViewModel @Inject constructor(
 
     private var hideJob: Job? = null
     private var digitJob: Job? = null
+    private var lastChannelSaveJob: Job? = null
     private var overlayTimeoutMs = 5_000
 
     init {
@@ -278,7 +286,12 @@ class PlayerViewModel @Inject constructor(
 
     fun tuneTo(channel: Channel) {
         controller.tune(channel)
-        viewModelScope.launch { deps.prefs.setLastChannelId(channel.id.value) }
+        // Debounce DataStore disk writes when rapidly surfing channels.
+        lastChannelSaveJob?.cancel()
+        lastChannelSaveJob = viewModelScope.launch {
+            delay(LAST_CHANNEL_DEBOUNCE_MS)
+            deps.prefs.setLastChannelId(channel.id.value)
+        }
         showOverlay()
     }
 
@@ -373,4 +386,5 @@ class PlayerViewModel @Inject constructor(
 
 private const val MINI_GUIDE_AHEAD = 3
 private const val NOTICE_MS = 2_000L
+private const val LAST_CHANNEL_DEBOUNCE_MS = 400L
 private const val MS_PER_MINUTE = 60_000L
