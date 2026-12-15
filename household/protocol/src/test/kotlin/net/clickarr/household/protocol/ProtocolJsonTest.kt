@@ -5,9 +5,13 @@ import io.kotest.matchers.string.shouldContain
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.datetime.Instant
 import net.clickarr.core.model.Channel
+import net.clickarr.core.model.ChannelGroup
+import net.clickarr.core.model.ChannelGroupId
 import net.clickarr.core.model.ChannelId
 import net.clickarr.core.model.DeviceId
+import net.clickarr.core.model.Household
 import net.clickarr.core.model.HouseholdId
+import net.clickarr.core.model.HouseholdState
 import net.clickarr.core.model.LineupEntry
 import net.clickarr.core.model.LineupSnapshotId
 import net.clickarr.core.model.MediaFilter
@@ -97,6 +101,34 @@ class ProtocolJsonTest {
             decades = setOf(1980),
         )
         ProtocolJson.decodeFromString(MediaFilter.serializer(), "{}") shouldBe MediaFilter()
+    }
+
+    @Test
+    fun `household state and set channel groups round-trip, and a legacy state has no groups`() {
+        val state = HouseholdState(
+            revision = 1,
+            schedulerVersion = 1,
+            household = Household(HouseholdId("h"), "Home", DeviceId("d"), now),
+            devices = emptyList(),
+            servers = emptyList(),
+            channels = emptyList(),
+            lineups = emptyList(),
+            favorites = emptySet(),
+            groups = listOf(ChannelGroup(ChannelGroupId("g1"), "Comedy", setOf(ChannelId("ch-10")))),
+        )
+        val encoded = ProtocolJson.encodeToString(HouseholdState.serializer(), state)
+        encoded shouldContain "\"groups\""
+        ProtocolJson.decodeFromString(HouseholdState.serializer(), encoded) shouldBe state
+
+        val command = Command.SetChannelGroups(state.groups)
+        val commandJson = ProtocolJson.encodeToString(Command.serializer(), command)
+        commandJson shouldContain "\"type\":\"set_channel_groups\""
+        ProtocolJson.decodeFromString(Command.serializer(), commandJson) shouldBe command
+
+        val bare = state.copy(groups = emptyList())
+        val legacy = ProtocolJson.encodeToString(HouseholdState.serializer(), bare).replace(",\"groups\":[]", "")
+        legacy.contains("\"groups\"") shouldBe false
+        ProtocolJson.decodeFromString(HouseholdState.serializer(), legacy) shouldBe bare
     }
 
     @Test

@@ -16,12 +16,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LineupSnapshotEntity::class,
         LineupEntryEntity::class,
         FavoriteEntity::class,
+        ChannelGroupEntity::class,
+        ChannelGroupMemberEntity::class,
         SyncStateEntity::class,
         HouseholdEntity::class,
         HouseholdDeviceEntity::class,
         HouseholdServerEntity::class,
     ],
-    version = 6,
+    version = 7,
     // Exported to core/database/schemas; MigrationTest upgrades each committed version to the current one.
     exportSchema = true,
 )
@@ -32,6 +34,7 @@ abstract class ClickarrDatabase : RoomDatabase() {
     abstract fun channels(): ChannelDao
     abstract fun lineups(): LineupDao
     abstract fun favorites(): FavoriteDao
+    abstract fun channelGroups(): ChannelGroupDao
     abstract fun household(): HouseholdDao
     abstract fun syncState(): SyncStateDao
 
@@ -42,7 +45,7 @@ abstract class ClickarrDatabase : RoomDatabase() {
             Room.databaseBuilder(context.applicationContext, ClickarrDatabase::class.java, name)
                 // Released installs are at 4 or later and keep their data through real migrations from here on.
                 // Only pre-release schemas (1 to 3) are rebuilt from scratch.
-                .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3)
                 .build()
 
@@ -58,6 +61,20 @@ abstract class ClickarrDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("DROP INDEX IF EXISTS index_channel_number")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_channel_number ON channel(number)")
+            }
+        }
+
+        /** Schema 7: named channel groups and the channels that belong to each one. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `channel_group` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`position` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `channel_group_member` (`groupId` TEXT NOT NULL, " +
+                        "`channelId` TEXT NOT NULL, PRIMARY KEY(`groupId`, `channelId`))",
+                )
             }
         }
 

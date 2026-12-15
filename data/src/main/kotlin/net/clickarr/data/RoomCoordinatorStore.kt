@@ -20,7 +20,7 @@ import net.clickarr.household.coordinator.CoordinatorStore
 import net.clickarr.household.coordinator.PairedDevice
 
 /**
- * The household document mapped onto the local database. Channels, lineups and favorites are the same
+ * The household document mapped onto the local database. Channels, lineups, favorites, and groups are the same
  * tables the player reads, so applying a synced state is one transaction and the UI follows through
  * Room's flows. Device tokens live in the SecretStore as one encrypted JSON map.
  */
@@ -52,6 +52,7 @@ class RoomCoordinatorStore(
             channels = channels,
             lineups = snapshots.map { toLineup(it, entries[it.id].orEmpty()) },
             favorites = db.favorites().all().map { net.clickarr.core.model.ChannelId(it) }.toSet(),
+            groups = toChannelGroups(db.channelGroups().listGroups(), db.channelGroups().listMembers()),
         )
     }
 
@@ -82,6 +83,8 @@ class RoomCoordinatorStore(
         val t = now()
         db.channels().replaceAll(state.channels.map { it.toEntity(t) })
         db.favorites().replaceAll(state.favorites.map { it.value })
+        val (groupRows, memberRows) = toGroupEntities(state.groups)
+        db.channelGroups().replaceAll(groupRows, memberRows)
     }
 
     override suspend fun loadTokens(): Map<String, PairedDevice> {
