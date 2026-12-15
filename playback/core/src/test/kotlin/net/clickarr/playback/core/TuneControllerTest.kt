@@ -492,4 +492,42 @@ class TuneControllerTest {
         h.controller.stop()
         h.controller.state.value.delivery shouldBe null
     }
+
+    @Test
+    fun `stale tagged events from an earlier load are ignored`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 5.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(301)
+        runCurrent()
+        // FakePlayerEngine has currentLoadId = 0; a stale event tagged with loadId = 99 must be ignored.
+        h.engine.emit(PlayerEvent.Tagged(99L, PlayerEvent.FirstFrame))
+        runCurrent()
+        h.controller.state.value.status shouldBe TuneStatus.Loading
+
+        h.engine.emit(PlayerEvent.Tagged(0L, PlayerEvent.FirstFrame))
+        runCurrent()
+        h.controller.state.value.status shouldBe TuneStatus.Playing
+    }
+
+    @Test
+    fun `direct play decode error automatically falls back to transcode once`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 5.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(301)
+        runCurrent()
+        h.engine.loads.size shouldBe 1
+        h.engine.emit(PlayerEvent.FirstFrame)
+        runCurrent()
+        h.controller.state.value.status shouldBe TuneStatus.Playing
+
+        h.engine.emit(PlayerEvent.Error("ERROR_CODE_DECODING_FAILED", recoverable = false, fallbackToTranscode = true))
+        runCurrent()
+        h.engine.loads.size shouldBe 2
+        h.controller.state.value.status shouldBe TuneStatus.Loading
+
+        // A second decode error on the same airing gives up instead of looping.
+        h.engine.emit(PlayerEvent.Error("ERROR_CODE_DECODING_FAILED", recoverable = false, fallbackToTranscode = true))
+        runCurrent()
+        h.controller.state.value.status.shouldBeInstanceOf<TuneStatus.Unavailable>()
+    }
 }

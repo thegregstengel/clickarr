@@ -73,6 +73,8 @@ class TuneController(
     private var sessionJob: Job? = null
     private var currentSource: PlaybackSource? = null
     private var currentProvider: MediaProvider? = null
+    private var activeLoadId: Long = -1L
+    private var transcodeFallbackUsed = false
     private var reconnects = 0
     private var lastDrop: Instant? = null
 
@@ -95,7 +97,14 @@ class TuneController(
 
     init {
         scope.launch {
-            engine.events.collect { event ->
+            engine.events.collect { raw ->
+                val event = when (raw) {
+                    is PlayerEvent.Tagged -> {
+                        if (raw.loadId != activeLoadId) return@collect
+                        raw.event
+                    }
+                    else -> raw
+                }
                 when (event) {
                     PlayerEvent.FirstFrame -> {
                         // A successful recover starts a fresh incident budget so a later drop can retry again.
@@ -110,14 +119,23 @@ class TuneController(
                     }
                     PlayerEvent.Ended -> onEndedEarly()
                     is PlayerEvent.Error -> onPlayerError(event)
+                    is PlayerEvent.Tagged -> Unit
                 }
             }
         }
     }
 
+    /** Current playback position relative to the airing's content start (accurate for both Direct Play and HLS). */
+    fun currentPosition(): Duration? {
+        val pos = engine.position() ?: return null
+        return (scheduleOrigin + (pos - engineOrigin)).coerceAtLeast(Duration.ZERO)
+    }
+
     /** Change channel. Calls arriving within [debounce] of each other only act on the last one. */
     fun tune(channel: Channel) {
         // Stop the previous program before clearing behind-live, or a slot boundary can still advance it.
+        activeLoadId = -1L
+        transcodeFallbackUsed = false
         tuneJob?.cancel()
         sessionJob?.cancel()
         clearHold()
@@ -141,6 +159,8 @@ class TuneController(
     /** Recompute the live position for the current channel, for example after returning to the player. */
     fun retune() {
         val channel = _state.value.channel ?: return
+        activeLoadId = -1L
+        transcodeFallbackUsed = false
         tuneJob?.cancel()
         sessionJob?.cancel()
         clearHold()
@@ -159,6 +179,8 @@ class TuneController(
     }
 
     fun stop() {
+        activeLoadId = -1L
+        transcodeFallbackUsed = false
         tuneJob?.cancel()
         sessionJob?.cancel()
         clearHold()
@@ -260,6 +282,7 @@ class TuneController(
         while (airing != null) {
             val current = airing
             val next = strategy.next(channel, lineup, current)
+            transcodeFallbackUsed = false
             val initialStatus = if (pausePending) TuneStatus.Paused else TuneStatus.Loading
             _state.update {
                 it.copy(
@@ -329,11 +352,29 @@ class TuneController(
         return Triple(fresh ?: channel, lineup, fallbackNext)
     }
 
-    private suspend fun loadContent(airing: Airing, offset: Duration): Outcome<Unit> {
+    private suspend fun loadContent(
+        airing: Airing,
+        offset: Duration,
+        forceTranscode: Boolean = false,
+    ): Outcome<Unit> {
         val provider = providers(airing.entry.ref.provider)
             ?: return Outcome.Failure(ClickarrError.Unsupported("No server for ${airing.entry.ref.provider.value}"))
         val cap = captions()
-        return when (val source = provider.playbackSource(airing.entry.ref, profile, offset, cap, playbackChoice())) {
+        val choice = playbackChoice()
+        val effectiveProfile = if (forceTranscode) {
+            profile.copy(containers = emptySet(), videoCodecs = emptySet(), supportsHevc = false)
+        } else {
+            profile
+        }
+        val first = provider.playbackSource(airing.entry.ref, effectiveProfile, offset, cap, choice)
+        val source = if (first is Outcome.Failure && first.error is ClickarrError.Unreachable) {
+            Log.w(TAG) { "playbackSource unreachable for ${airing.entry.title}, retrying once" }
+            delay(INITIAL_RETRY_DELAY)
+            provider.playbackSource(airing.entry.ref, effectiveProfile, offset, cap, choice)
+        } else {
+            first
+        }
+        return when (source) {
             is Outcome.Success -> {
                 currentSource = source.value
                 currentProvider = provider
@@ -341,6 +382,10 @@ class TuneController(
                 engineOrigin = source.value.startAt
                 _state.update { it.copy(delivery = source.value.delivery) }
                 engine.load(source.value)
+                activeLoadId = engine.currentLoadId
+                if (source.value is PlaybackSource.DirectPlay && choice != null) {
+                    engine.selectAudio(choice.audioId, choice.preferredAudioLanguage)
+                }
                 syncCaptions(cap)
                 if (pausePending || _state.value.status == TuneStatus.Paused) {
                     engine.pause()
@@ -418,11 +463,29 @@ class TuneController(
         val s = _state.value
         // A paused program does not reconnect in the background. A fatal error still ends the slot.
         if (s.status == TuneStatus.Paused && error.recoverable) return
+        val airing = s.airing
+        if (error.canFallbackToTranscode(transcodeFallbackUsed, s) && airing != null) {
+            transcodeFallbackUsed = true
+            Log.w(TAG) { "direct play decode/parse error (${error.message}); falling back to transcode" }
+            _state.update { it.copy(status = TuneStatus.Loading) }
+            tuneJob?.cancel()
+            tuneJob = scope.launch {
+                val offset = (clock.now() - airing.start).coerceAtLeast(Duration.ZERO)
+                when (val loaded = loadContent(airing, offset, forceTranscode = true)) {
+                    is Outcome.Success -> Unit
+                    is Outcome.Failure -> _state.update {
+                        it.copy(status = TuneStatus.Unavailable(loaded.error.message), delivery = null)
+                    }
+                }
+            }
+            return
+        }
         val channel = s.channel
         if (channel != null && shouldReconnect(error, s)) {
             Log.w(TAG) { "player error: ${error.message}, reconnecting ($reconnects of $MAX_RECONNECTS)" }
             _state.update { it.copy(status = TuneStatus.Loading) }
             tuneJob?.cancel()
+            sessionJob?.cancel()
             tuneJob = scope.launch {
                 delay(RECONNECT_DELAY * reconnects)
                 if (_state.value.status == TuneStatus.Paused) return@launch
@@ -476,6 +539,7 @@ class TuneController(
         /** Enough for a flaky HLS segment run without sticking on Unavailable for the rest of a long film. */
         private const val MAX_RECONNECTS = 4
         private val RECONNECT_DELAY = 2.seconds
+        private val INITIAL_RETRY_DELAY = 1500.milliseconds
 
         /** Drops further apart than this are separate incidents, each with its own reconnect attempts. */
         private val reconnectWindow = 5.minutes
@@ -529,3 +593,6 @@ sealed interface TuneStatus {
 
     data class Unavailable(val reason: String) : TuneStatus
 }
+
+private fun PlayerEvent.Error.canFallbackToTranscode(alreadyUsed: Boolean, s: TuneState): Boolean =
+    fallbackToTranscode && !alreadyUsed && s.channel != null

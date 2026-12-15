@@ -45,6 +45,9 @@ interface PlayerEngine {
 
     fun selectSubtitle(trackId: String?, language: String?, embeddedIndex: Int? = null): Boolean = true
 
+    /** Monotonic token bumped by the engine on every [load] and [stop], used to drop stale cross-channel events. */
+    val currentLoadId: Long get() = 0L
+
     /** Current playback position within the loaded item, or null if nothing is loaded. */
     fun position(): Duration?
 
@@ -64,5 +67,12 @@ sealed interface PlayerEvent {
     /** The loaded item reached its end on its own. */
     data object Ended : PlayerEvent
 
-    data class Error(val message: String, val recoverable: Boolean = false) : PlayerEvent
+    data class Error(
+        val message: String,
+        val recoverable: Boolean = false,
+        val fallbackToTranscode: Boolean = false,
+    ) : PlayerEvent
+
+    /** Wraps an event with the [loadId] of the [PlayerEngine.load] that produced it so stale events are dropped. */
+    data class Tagged(val loadId: Long, val event: PlayerEvent) : PlayerEvent
 }

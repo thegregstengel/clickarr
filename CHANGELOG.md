@@ -5,6 +5,16 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ## [Unreleased]
 
+### Fixed
+
+- Player: tapping OK twice now toggles the channel overlay open and closed instead of opening Audio & video; Left focuses the Audio & video gear on the first press.
+- Player: filler/promo gap countdowns, overlay progress bars, and clocks now tick live every second instead of freezing.
+- Playback: tagged Media3 events with a per-load generation ID so stale events from an earlier channel cannot corrupt a newly tuned channel, added automatic Direct Play-to-transcode fallback on decode/parse errors, applied preferred audio language on Direct Play, retried transient `playbackSource` failures once, fixed HLS watch-progress reporting in `WatchReporter`, prevented `PromoDirector`'s theme player from fighting main audio focus, resynced live TV cleanly when returning from Settings, restricted display refresh-rate switching to full screen, and stopped forcing `keepScreenOn` while paused or hidden.
+- Audio capabilities: stopped assuming AC3/EAC3 on devices without decoders or HDMI passthrough and probed HDMI passthrough encodings in `DeviceProfiles`.
+- Focus & safety: fixed the permanent focus trap on repeated wrong Settings lock PINs, restored focus after deleting a channel, fixed `GuideFocus` row registration when toggling favorites/group members, wrapped Guide `DetailsCard` in a focus-trapping modal dialog, stopped the top-bar Settings cog from stealing focus while arrowing across tabs, added `BackHandler` and proper step-back/retry routing in Setup, made text cursors visible in Setup and Channel Editor, focused Cancel first in delete confirmation dialogs, and added a confirmation dialog before deleting a channel in the Channel Editor.
+- Holiday channels: editing an existing holiday channel now updates its source and lineup atomically in place (preserving its channel ID, favorites, and group memberships) instead of deleting it before creating a replacement.
+- Security, sync, and providers: hardened `SecretStore` so a transient Android Keystore failure can never overwrite saved credentials, fixed `RollingLogFile` byte-ceiling compaction to prevent flash thrashing, aligned household coordinator/Drive clocks with SNTP time, serialized household `syncOnce` with a mutex and skipped redundant `/v1/state` pulls when revisions match, failed closed when a member's pinned coordinator fingerprint is missing, removed `runBlocking` from member token lookups, fixed trailing-slash WebSocket URLs in `HouseholdClient`, prevented Drive sync from writing to Drive root on transient folder lookup errors, cleaned up stale update APKs on startup, chunked Plex `items()` metadata requests to avoid HTTP 414, fixed Jellyfin reverse-proxy subpath duplication, and added a global BoxSet fallback for Jellyfin 10.8+ collections.
+
 ## 2026.12.15
 
 ### Added

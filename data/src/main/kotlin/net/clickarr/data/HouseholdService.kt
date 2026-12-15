@@ -24,12 +24,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock as KxClock
 import kotlinx.datetime.Instant
+import net.clickarr.core.common.AppTime
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Clock
 import net.clickarr.core.common.Log
+import net.clickarr.core.common.OffsetClock
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.common.flatMap
 import net.clickarr.core.database.ClickarrDatabase
@@ -94,14 +98,16 @@ class HouseholdService @Inject constructor(
         data object Drive : Role
     }
 
-    private val systemClock = Clock { KxClock.System.now() }
-    private val store = RoomCoordinatorStore(db, secrets) { systemClock.now() }
+    private val rawClock = Clock { KxClock.System.now() }
+    /** SNTP-corrected clock used by coordinator & Drive so members never drift off the coordinator's own UI clock. */
+    private val sntpClock = OffsetClock(rawClock) { AppTime.networkOffsetMs }
+    private val store = RoomCoordinatorStore(db, secrets) { sntpClock.now() }
     private val discovery = HouseholdDiscovery(context)
 
     val driveConfigured: Boolean get() = googleOAuth.configured
     val drive: DriveSync by lazy {
         val auth = GoogleDeviceAuth(googleOAuth, okHttp, secrets)
-        DriveSync(auth, DriveAppData(okHttp, token = { auth.accessToken() }), store, db, registry, systemClock, scope)
+        DriveSync(auth, DriveAppData(okHttp, token = { auth.accessToken() }), store, db, registry, sntpClock, scope)
     }
 
     private val _role = MutableStateFlow<Role>(Role.None)
@@ -116,6 +122,9 @@ class HouseholdService @Inject constructor(
     private var tickJob: Job? = null
     private var memberJob: Job? = null
     private var client: HouseholdClient? = null
+    private val syncMutex = Mutex()
+    @Volatile
+    private var memberToken: String? = null
 
     private val selfId get() = DeviceId(prefs.deviceId)
 
@@ -134,7 +143,7 @@ class HouseholdService @Inject constructor(
     /** Drive mode needs a household row to hang the state on; make one on first use. */
     suspend fun startDrive() {
         if (db.household().get() == null) {
-            val now = systemClock.now().toEpochMilliseconds()
+            val now = sntpClock.now().toEpochMilliseconds()
             db.household().upsert(
                 HouseholdEntity(
                     householdId = UUID.randomUUID().toString(), name = "My Clickarr", coordinatorDeviceId = selfId.value,
@@ -153,7 +162,7 @@ class HouseholdService @Inject constructor(
 
     suspend fun createHousehold(name: String): Outcome<Unit> {
         if (_role.value !is Role.None) return Outcome.Failure(ClickarrError.Invalid("Already in a household"))
-        val now = systemClock.now()
+        val now = sntpClock.now()
         db.household().upsert(
             HouseholdEntity(
                 householdId = UUID.randomUUID().toString(),
@@ -183,7 +192,7 @@ class HouseholdService @Inject constructor(
             loaded
         }
         Log.d(TAG) { "starting coordinator for ${initial.household.name} (rev ${initial.revision})" }
-        val c = Coordinator(initial, store, systemClock, fingerprint = { DeviceIdentity.fingerprint() })
+        val c = Coordinator(initial, store, sntpClock, fingerprint = { DeviceIdentity.fingerprint() })
         c.start()
         coordinator = c
         val listening = CoordinatorListener.start(c)
@@ -215,7 +224,7 @@ class HouseholdService @Inject constructor(
             while (true) {
                 delay(1.minutes)
                 c.tick()
-                _role.update { r -> if (r is Role.Coordinator) r.copy(pin = r.pin?.takeIf { it.expiresAt > systemClock.now() }) else r }
+                _role.update { r -> if (r is Role.Coordinator) r.copy(pin = r.pin?.takeIf { it.expiresAt > sntpClock.now() }) else r }
             }
         }
         Log.i(TAG) { "coordinator up on $port" }
@@ -264,9 +273,10 @@ class HouseholdService @Inject constructor(
         val paired = p.response
         Log.i(TAG) { "paired with ${paired.householdId.value} (rev ${paired.state.revision}) at ${p.url}" }
         secrets.put(MEMBER_TOKEN, paired.deviceToken)
+        memberToken = paired.deviceToken
         store.saveState(paired.state)
         Log.d(TAG) { "member state saved" }
-        val now = systemClock.now().toEpochMilliseconds()
+        val now = sntpClock.now().toEpochMilliseconds()
         db.household().get()?.let {
             db.household().upsert(
                 it.copy(
@@ -324,8 +334,15 @@ class HouseholdService @Inject constructor(
 
     private suspend fun startMember(h: HouseholdEntity) {
         val url = h.coordinatorBaseUrl ?: return
-        val pinned = okHttp.pinnedTo(TrustOnFirstUse(h.coordinatorFingerprint?.takeIf { it.isNotBlank() }))
-        val c = HouseholdClient(pinned, url) { kotlinx.coroutines.runBlocking { secrets.get(MEMBER_TOKEN) } }
+        val fingerprint = h.coordinatorFingerprint?.takeIf { it.isNotBlank() }
+        if (fingerprint == null) {
+            Log.e(TAG) { "refusing to connect member without pinned coordinator fingerprint" }
+            _role.value = Role.Member(url, connected = false, lastSync = h.lastSyncEpochMs?.let(Instant::fromEpochMilliseconds))
+            return
+        }
+        memberToken = secrets.get(MEMBER_TOKEN)
+        val pinned = okHttp.pinnedTo(TrustOnFirstUse(fingerprint))
+        val c = HouseholdClient(pinned, url) { memberToken }
         client = c
         _role.value = Role.Member(url, connected = false, lastSync = h.lastSyncEpochMs?.let(Instant::fromEpochMilliseconds))
         Log.d(TAG) { "member of ${h.name} via $url" }
@@ -339,7 +356,7 @@ class HouseholdService @Inject constructor(
             val ok = syncOnce(c)
             if (ok) {
                 backoff = 5.seconds
-                _role.update { r -> if (r is Role.Member) r.copy(connected = true, lastSync = systemClock.now()) else r }
+                _role.update { r -> if (r is Role.Member) r.copy(connected = true, lastSync = sntpClock.now()) else r }
                 // Follow events until the socket drops, with a safety poll every five minutes.
                 val watcher = scope.launch { while (true) { delay(5.minutes); syncOnce(c) } }
                 try {
@@ -358,21 +375,21 @@ class HouseholdService @Inject constructor(
     }
 
     /**
-     * Pull the coordinator's state. When [force] is true (Settings, Sync now), skip If-None-Match so a
-     * member always downloads a fresh document. Otherwise compare /v1/info's revision with the local copy
-     * and only send If-None-Match when they already match, so a stale 304 cannot hide new channels.
+     * Pull the coordinator's state. Serialized via [syncMutex] so overlapping polls/events cannot apply older
+     * state on top of newer state. Skips the second /v1/state RTT when /v1/info already proves revisions match.
      */
-    private suspend fun syncOnce(c: HouseholdClient, force: Boolean = false): Boolean {
+    private suspend fun syncOnce(c: HouseholdClient, force: Boolean = false): Boolean = syncMutex.withLock {
         val local = db.household().get()?.revision
-        val remote = syncRemoteRevision(c) ?: return false
-        val known = when {
-            force || local == null || remote > local -> null
-            else -> local
+        val remote = syncRemoteRevision(c) ?: return@withLock false
+        if (!force && local != null && remote <= local) {
+            _role.update { role -> if (role is Role.Member) role.copy(connected = true, lastSync = sntpClock.now()) else role }
+            return@withLock true
         }
-        return when (val r = c.state(known)) {
+        val known = if (force || local == null || remote > local) null else local
+        when (val r = c.state(known)) {
             is Outcome.Success -> {
-                if (!syncApplyFetch(c, r.value, local, remote)) return false
-                _role.update { role -> if (role is Role.Member) role.copy(connected = true, lastSync = systemClock.now()) else role }
+                if (!syncApplyFetch(c, r.value, local, remote)) return@withLock false
+                _role.update { role -> if (role is Role.Member) role.copy(connected = true, lastSync = sntpClock.now()) else role }
                 true
             }
             is Outcome.Failure -> {
@@ -384,7 +401,7 @@ class HouseholdService @Inject constructor(
 
     private suspend fun syncRemoteRevision(c: HouseholdClient): Long? = when (val info = c.info()) {
         is Outcome.Success -> {
-            HouseholdClockOffset.observe(info.value.now.toEpochMilliseconds(), systemClock.now().toEpochMilliseconds())
+            HouseholdClockOffset.observe(info.value.now.toEpochMilliseconds(), rawClock.now().toEpochMilliseconds())
             info.value.revision
         }
         is Outcome.Failure -> {
@@ -450,6 +467,7 @@ class HouseholdService @Inject constructor(
         val state = store.loadState() ?: return Outcome.Failure(ClickarrError.Invalid("No household state to take over"))
         memberJob?.cancel(); memberJob = null
         client = null
+        memberToken = null
         secrets.remove(MEMBER_TOKEN)
         store.saveState(state.copy(household = state.household.copy(coordinator = selfId), revision = state.revision + 1))
         db.household().get()?.let {
@@ -504,6 +522,7 @@ class HouseholdService @Inject constructor(
         server = null
         coordinator = null
         client = null
+        memberToken = null
         secrets.remove(MEMBER_TOKEN)
         db.household().clear()
         db.household().clearDevices()

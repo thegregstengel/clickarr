@@ -2,10 +2,12 @@ package net.clickarr.feature.channels
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -16,15 +18,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
@@ -79,8 +89,9 @@ private fun DetailsFields(d: EditorDraft, vm: EditorViewModel) {
             value = d.name,
             onValueChange = { v -> vm.updateDraft { it.copy(name = v) } },
             singleLine = true,
+            cursorBrush = SolidColor(ClickarrColors.AccentGlow),
             textStyle = ClickarrTextStyles.RowTitle.copy(color = ClickarrColors.TextPrimary),
-            modifier = Modifier.testTag("editor.name"),
+            modifier = Modifier.fillMaxWidth().testTag("editor.name"),
         )
     }
     Text("Channel number", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
@@ -177,6 +188,7 @@ private fun DetailsActions(d: EditorDraft, vm: EditorViewModel) {
 @Composable
 private fun EditActions(d: EditorDraft, vm: EditorViewModel) {
     val editing = d.editing ?: return
+    var confirmDelete by remember { mutableStateOf(false) }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -189,11 +201,21 @@ private fun EditActions(d: EditorDraft, vm: EditorViewModel) {
             }
             Button(onClick = { vm.onSources(SourcesUiAction.AddSource) }) { Text("Add source") }
         }
-        if (editing.order == OrderingMode.SEQUENTIAL) {
+        if (d.order == OrderingMode.SEQUENTIAL) {
             Button(onClick = { vm.act(EditAction.RESTART_EPISODE_ONE) }) { Text(restartLabel(editing)) }
         }
         Button(onClick = vm::save) { Text("Save Changes") }
-        Button(onClick = { vm.act(EditAction.DELETE) }) { Text("Delete Channel") }
+        Button(onClick = { confirmDelete = true }) { Text("Delete Channel") }
+    }
+    if (confirmDelete) {
+        ConfirmDeleteChannelDialog(
+            name = editing.name,
+            onConfirm = {
+                confirmDelete = false
+                vm.act(EditAction.DELETE)
+            },
+            onDismiss = { confirmDelete = false },
+        )
     }
     Text(
         "A refreshed lineup starts when the current program ends, so every TV switches together.",
@@ -246,3 +268,30 @@ private val RUN_CHOICES = listOf(
     "2 to 4" to EpisodeRuns(2, 4),
     "3 to 6" to EpisodeRuns(3, 6),
 )
+
+@Composable
+private fun ConfirmDeleteChannelDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val cancelFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier.fillMaxSize().background(ClickarrColors.BgBase.copy(alpha = 0.85f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .width(560.dp)
+                    .clip(RoundedCornerShape(ClickarrDimens.RadiusCard))
+                    .background(ClickarrColors.BgPanel)
+                    .padding(ClickarrDimens.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text("Are you sure you want to delete $name?", style = ClickarrTextStyles.RowTitle)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
+                    Button(onClick = onConfirm) { Text("Delete") }
+                }
+            }
+        }
+    }
+}

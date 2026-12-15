@@ -35,6 +35,10 @@ class LockController(private val prefs: DevicePrefs, private val scope: Coroutin
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    /** Incremented on every new feedback message, even when the text repeats ("Wrong code."), so focus always recovers. */
+    private val _messageNonce = MutableStateFlow(0)
+    val messageNonce: StateFlow<Int> = _messageNonce.asStateFlow()
+
     private val _setup = MutableStateFlow<Setup>(Setup.Idle)
     val setup: StateFlow<Setup> = _setup.asStateFlow()
 
@@ -47,10 +51,15 @@ class LockController(private val prefs: DevicePrefs, private val scope: Coroutin
         prefs.settingsLock.combine(unlocked) { record, open -> record != null && !open }
             .stateIn(scope, SharingStarted.Eagerly, false)
 
+    private fun postMessage(text: String) {
+        _message.value = text
+        _messageNonce.value += 1
+    }
+
     fun digit(d: Int) {
         val wait = attempts.waitMs(nowMs())
         if (wait > 0 && _setup.value == Setup.Idle) {
-            _message.value = "Too many tries. Wait ${(wait + MS_PER_S - 1) / MS_PER_S} seconds."
+            postMessage("Too many tries. Wait ${(wait + MS_PER_S - 1) / MS_PER_S} seconds.")
             return
         }
         val next = _entry.value + d
@@ -92,16 +101,16 @@ class LockController(private val prefs: DevicePrefs, private val scope: Coroutin
             Setup.Idle -> unlock(code)
             Setup.Enter -> {
                 _setup.value = Setup.Confirm(code)
-                _message.value = "Enter it once more."
+                postMessage("Enter it once more.")
             }
             is Setup.Confirm -> if (code == s.first) {
                 prefs.setSettingsLock(SettingsLock.record(code))
                 unlocked.value = true
                 _setup.value = Setup.Idle
-                _message.value = "Code set. Settings will ask for it from now on."
+                postMessage("Code set. Settings will ask for it from now on.")
             } else {
                 _setup.value = Setup.Enter
-                _message.value = "The two codes did not match. Start again."
+                postMessage("The two codes did not match. Start again.")
             }
         }
     }
@@ -115,7 +124,7 @@ class LockController(private val prefs: DevicePrefs, private val scope: Coroutin
         } else {
             attempts.failed(nowMs())
             val wait = attempts.waitMs(nowMs())
-            _message.value = if (wait > 0) "Too many tries. Wait ${wait / MS_PER_S} seconds." else "Wrong code."
+            postMessage(if (wait > 0) "Too many tries. Wait ${wait / MS_PER_S} seconds." else "Wrong code.")
         }
     }
 

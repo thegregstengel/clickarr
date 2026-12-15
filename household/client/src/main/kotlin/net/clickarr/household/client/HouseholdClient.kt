@@ -71,7 +71,7 @@ class HouseholdClient(
 
     /** Live revision notifications. Completes when the socket closes; callers reconnect with backoff. */
     fun events(): Flow<Event> = callbackFlow {
-        val url = baseUrl.replaceFirst("http", "ws") + "/v1/events"
+        val url = baseUrl.trimEnd('/').replaceFirst("http", "ws") + "/v1/events"
         val request = Request.Builder().url(url).apply { token()?.let { header("Authorization", "Bearer $it") } }.build()
         val socket: WebSocket = http.newWebSocket(
             request,

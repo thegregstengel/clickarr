@@ -155,7 +155,10 @@ private fun PickerPanel(s: Step.Pick, vm: HolidaysViewModel) {
             color = if (s.numberProblem != null) ClickarrColors.StatusWarn else ClickarrColors.TextMuted,
         )
         Text("${s.picked.size} picked", style = ClickarrTextStyles.RowTitle)
-        Button(onClick = vm::create) { Text(if (s.picked.isEmpty()) "Pick at least one" else "Create channel") }
+        Button(
+            onClick = vm::create,
+            enabled = s.picked.isNotEmpty() && s.numberProblem == null,
+        ) { Text(if (s.picked.isEmpty()) "Pick at least one" else "Create channel") }
         Button(onClick = vm::back) { Text("Back") }
     }
 }

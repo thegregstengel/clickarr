@@ -29,7 +29,11 @@ class ClickarrApplication : Application() {
         val logExecutor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "clickarr-log").apply { isDaemon = true }
         }
-        logExecutor.execute { Log.seed(logFile.load()) }
+        logExecutor.execute {
+            Log.seed(logFile.load())
+            // Clean up any downloaded update APK left behind after an install or cancelled update.
+            runCatching { File(cacheDir, "updates/clickarr-update.apk").delete() }
+        }
         Log.entryListener = { entry -> logExecutor.execute { logFile.append(entry) } }
     }
 

@@ -142,6 +142,40 @@ class ChannelRepository @Inject constructor(
         }
     }
 
+    /**
+     * Replaces an existing channel's programming source and lineup atomically in place so its id,
+     * favorites, and group memberships stay intact and a failed resolution never deletes the old channel.
+     */
+    suspend fun replaceSource(channel: Channel, newNumber: Int, newSource: ProgrammingSource): Outcome<Channel> {
+        if (numberTaken(newNumber, channel.id, channel.holiday)) {
+            return Outcome.Failure(ClickarrError.Invalid("Channel $newNumber already exists"))
+        }
+        return resolveEntries(newSource).flatMap { entries ->
+            if (entries.isEmpty()) return@flatMap Outcome.Failure(ClickarrError.Invalid("Nothing to schedule for that source"))
+            val now = clock.now()
+            val snapshot = Lineups.create(LineupSnapshotId(UUID.randomUUID().toString()), channel.id, entries, now)
+            val updated = channel.copy(
+                number = newNumber,
+                source = newSource,
+                lineup = snapshot.id,
+                anchor = alignedAnchor(now, channel.slotRounding),
+                pendingLineup = null,
+                pendingAt = null,
+            )
+            household.apply(Command.UpdateChannel(updated, snapshot)).flatMap { handled ->
+                if (!handled) {
+                    db.withTransaction {
+                        val (snapEntity, entryEntities) = snapshot.toEntities()
+                        db.lineups().insert(snapEntity, entryEntities)
+                        db.channels().upsert(updated.toEntity(now))
+                        db.lineups().orphanIds().forEach { db.lineups().delete(it) }
+                    }
+                }
+                Outcome.Success(updated)
+            }
+        }
+    }
+
     suspend fun delete(id: ChannelId) {
         if (routed(Command.DeleteChannel(id))) return
         db.channels().delete(id.value)

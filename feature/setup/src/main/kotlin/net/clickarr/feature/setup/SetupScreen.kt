@@ -1,5 +1,6 @@
 package net.clickarr.feature.setup
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.tv.material3.Icon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.tv.material3.Button
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
@@ -52,6 +53,9 @@ import net.clickarr.ui.design.ClickarrTextStyles
 fun SetupScreen(onDone: () -> Unit, viewModel: SetupViewModel = hiltViewModel()) {
     val step by viewModel.step.collectAsState()
     LaunchedEffect(step) { if (step is SetupViewModel.Step.Done) onDone() }
+    BackHandler(enabled = step !is SetupViewModel.Step.Welcome && step !is SetupViewModel.Step.Done) {
+        viewModel.back()
+    }
 
     // The mockup sits the card in a dim living room. Two soft glows on the brand dark stand in for the photo.
     Box(Modifier.fillMaxSize().background(ClickarrColors.BgBase).background(roomGlow()), contentAlignment = Alignment.Center) {
@@ -221,7 +225,7 @@ private fun JellyfinSignIn(s: SetupViewModel.Step.JellyfinSignIn, vm: SetupViewM
         tint = ClickarrColors.AccentPrimary,
         onClick = { vm.jellyfinPassword(s.baseUrl) },
     )
-    Button(onClick = vm::reset) { Text("Back") }
+    Button(onClick = vm::back) { Text("Back") }
 }
 
 @Composable
@@ -234,7 +238,7 @@ private fun JellyfinQuickConnect(s: SetupViewModel.Step.JellyfinQuickConnect, vm
         style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 72.sp, letterSpacing = 4.sp),
         color = ClickarrColors.AccentGlow,
     )
-    Button(onClick = vm::reset) { Text("Cancel") }
+    Button(onClick = vm::back) { Text("Cancel") }
 }
 
 @Composable
@@ -247,7 +251,7 @@ private fun JellyfinPassword(s: SetupViewModel.Step.JellyfinPassword, vm: SetupV
     TvField("Password", password, "jellyfin.password", secret = true) { password = it }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = { vm.jellyfinSignIn(s.baseUrl, user, password) }) { Text("Sign in") }
-        Button(onClick = vm::reset) { Text("Back") }
+        Button(onClick = vm::back) { Text("Back") }
     }
 }
 
@@ -255,6 +259,7 @@ private fun JellyfinPassword(s: SetupViewModel.Step.JellyfinPassword, vm: SetupV
 private fun TvField(placeholder: String, value: String, tag: String, secret: Boolean = false, onChange: (String) -> Unit) {
     Box(
         Modifier
+            .fillMaxWidth()
             .background(ClickarrColors.BgCell, RoundedCornerShape(ClickarrDimens.RadiusCell))
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
@@ -263,9 +268,10 @@ private fun TvField(placeholder: String, value: String, tag: String, secret: Boo
             value = value,
             onValueChange = onChange,
             singleLine = true,
+            cursorBrush = SolidColor(ClickarrColors.AccentGlow),
             textStyle = ClickarrTextStyles.RowTitle.copy(color = ClickarrColors.TextPrimary),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            modifier = Modifier.testTag(tag),
+            modifier = Modifier.fillMaxWidth().testTag(tag),
         )
     }
 }
@@ -283,7 +289,6 @@ private fun Failed(s: SetupViewModel.Step.Failed, vm: SetupViewModel) {
         if (s.retryable) Button(onClick = vm::retry) { Text("Try again") }
         Button(onClick = vm::reset) { Text("Start over") }
     }
-    Text("", style = MaterialTheme.typography.labelSmall)
 }
 
 private const val GLOW_SPAN = 1400f

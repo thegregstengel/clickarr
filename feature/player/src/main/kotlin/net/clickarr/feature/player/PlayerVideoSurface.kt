@@ -40,6 +40,7 @@ fun PlayerVideoSurface(
     engine: Media3PlayerEngine,
     showSubtitles: Boolean,
     modifier: Modifier = Modifier,
+    keepScreenOn: Boolean = true,
 ) {
     AndroidView(
         factory = { ctx ->
@@ -47,14 +48,14 @@ fun PlayerVideoSurface(
             view.player = engine.player
             view.useController = false
             view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            view.keepScreenOn = true
+            view.keepScreenOn = keepScreenOn
             view.subtitleView?.applyClickarrStyle()
             view.blockFocus()
             view
         },
         update = { view ->
             if (view.player !== engine.player) view.player = engine.player
-            view.keepScreenOn = true
+            view.keepScreenOn = keepScreenOn
             view.blockFocus()
             view.subtitleView?.visibility = if (showSubtitles) View.VISIBLE else View.GONE
         },

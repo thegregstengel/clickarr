@@ -87,6 +87,10 @@ private fun ChannelEditor(
     val favorites by vm.favorites.collectAsState()
     val message by vm.message.collectAsState()
     var movingId by remember { mutableStateOf<ChannelId?>(null) }
+    var deletedNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(deletedNonce) {
+        if (deletedNonce > 0) runCatching { entryFocus.requestFocus() }
+    }
     BackHandler(enabled = movingId != null) { movingId = null }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = actions.onCreateChannel, modifier = Modifier.focusRequester(entryFocus)) {
@@ -138,7 +142,12 @@ private fun ChannelEditor(
                 onEdit = { actions.onEditChannel(ch.id) },
                 onToggleMove = { movingId = if (movingId == ch.id) null else ch.id },
                 onMove = { delta -> vm.moveChannel(ch.id, delta) },
-                onDelete = { park.park(); movingId = null; vm.deleteChannel(ch.id) },
+                onDelete = {
+                    park.park()
+                    movingId = null
+                    vm.deleteChannel(ch.id)
+                    deletedNonce += 1
+                },
             )
         }
     }
@@ -278,8 +287,8 @@ private fun ReorderHandle(moving: Boolean, onToggle: () -> Unit, onMove: (Int) -
 /** Confirm before removing a channel; Back or Cancel leaves it. Matches the Settings picker dialog shell. */
 @Composable
 private fun DeleteChannelDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    val confirmFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { confirmFocus.requestFocus() } }
+    val cancelFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
             Modifier.fillMaxSize().background(ClickarrColors.BgBase.copy(alpha = SCRIM_ALPHA)),
@@ -298,10 +307,8 @@ private fun DeleteChannelDialog(name: String, onConfirm: () -> Unit, onDismiss: 
                     style = ClickarrTextStyles.RowTitle,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = onConfirm, modifier = Modifier.focusRequester(confirmFocus)) {
-                        Text("Delete")
-                    }
-                    Button(onClick = onDismiss) { Text("Cancel") }
+                    Button(onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
+                    Button(onClick = onConfirm) { Text("Delete") }
                 }
             }
         }

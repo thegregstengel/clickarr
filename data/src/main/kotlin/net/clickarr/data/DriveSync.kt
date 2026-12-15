@@ -152,8 +152,8 @@ class DriveSync(
     }.also { if (it is Outcome.Success) scope.launch { syncNow() } }
 
     suspend fun syncNow() {
-        val signedIn = _status.value as? Status.SignedIn ?: return
-        _status.value = signedIn.copy(syncing = true)
+        if (_status.value !is Status.SignedIn) return
+        _status.update { s -> if (s is Status.SignedIn) s.copy(syncing = true) else s }
         val result = lock.withLock {
             runCatching { reconcile() }.getOrElse { Outcome.Failure(ClickarrError.Unknown(it.message ?: "sync failed")) }
         }
@@ -212,7 +212,10 @@ class DriveSync(
         val body = ProtocolJson.encodeToString(HouseholdState.serializer(), state)
         val r = if (fileId == null) {
             // First push from this account: the file goes in a folder the viewer can see and recognise.
-            val parent = (drive.folder(FOLDER_NAME) as? Outcome.Success)?.value
+            val parent = when (val folder = drive.folder(FOLDER_NAME)) {
+                is Outcome.Success -> folder.value
+                is Outcome.Failure -> return folder
+            }
             drive.create(FILE_NAME, body, state.revision, parent)
         } else {
             drive.update(fileId, body, state.revision)

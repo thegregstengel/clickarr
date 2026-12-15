@@ -100,12 +100,25 @@ class JellyfinProvider(
                     .sortedWith(compareBy({ it.seasonIndex }, { it.episodeIndex }))
             }
 
-    /** Jellyfin keeps collections outside libraries; asking under a library returns the ones holding its items. */
+    /**
+     * Jellyfin keeps collections outside libraries on 10.8+; try the library-scoped query first and fall back to
+     * global BoxSets when the server returns none under [library].
+     */
     override suspend fun collections(library: MediaRef): Outcome<List<Collection>> =
         http.get(
             items("parentId" to library.id.value, "includeItemTypes" to "BoxSet", "recursive" to "true", "fields" to "ChildCount"),
             JfItems.serializer(),
-        ).map { r -> r.items.map(map::collection) }
+        ).flatMap { r ->
+            val scoped = r.items.map(map::collection)
+            if (scoped.isNotEmpty()) {
+                Outcome.Success(scoped)
+            } else {
+                http.get(
+                    items("includeItemTypes" to "BoxSet", "recursive" to "true", "fields" to "ChildCount"),
+                    JfItems.serializer(),
+                ).map { all -> all.items.map(map::collection) }
+            }
+        }
 
     override suspend fun playlists(): Outcome<List<Playlist>> =
         http.get(

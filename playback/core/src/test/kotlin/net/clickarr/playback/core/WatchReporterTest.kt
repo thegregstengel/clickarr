@@ -102,4 +102,23 @@ class WatchReporterTest {
         provider.playedItems.shouldBeEmpty()
         provider.progressReports.shouldBeEmpty()
     }
+
+    @Test
+    fun `custom positionProvider reports schedule-relative position for HLS transcodes`() = runTest {
+        val engine = FakePlayerEngine { testScheduler.currentTime }
+        val state = MutableStateFlow(TuneState(airing = airing(episodes[0]), status = TuneStatus.Playing))
+        val hlsOffset = 10.minutes
+        val reporter = WatchReporter(
+            providers = { provider },
+            engine = engine,
+            scope = backgroundScope,
+            mode = { WatchReporter.Mode.PROGRESS },
+            positionProvider = { engine.position()?.let { it + hlsOffset } },
+        )
+        engine.seekTo(Duration.ZERO)
+        engine.play()
+        reporter.start(state)
+        advance(20.seconds)
+        provider.progressReports.any { it.second >= hlsOffset + 10.seconds && it.third == PlaybackState.PLAYING } shouldBe true
+    }
 }

@@ -28,6 +28,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.delay
 import net.clickarr.playback.core.TuneState
 import net.clickarr.playback.core.TuneStatus
 import net.clickarr.ui.design.ClickarrMotion
@@ -83,7 +84,16 @@ fun PlayerScreen(
     var gearFocused by remember { mutableStateOf(false) }
     var resumeFocused by remember { mutableStateOf(false) }
     var jumpFocused by remember { mutableStateOf(false) }
+    var pendingGearFocus by remember { mutableStateOf(false) }
     val paused = tune.status == TuneStatus.Paused
+    // 1-second ticker so Filler/Promo countdowns, overlay progress bar, and clock stay live while visible.
+    val tickNow = rememberPlayerClock(overlayVisible, miniGuide != null, tune, viewModel::now)
+    LaunchedEffect(overlayVisible, pendingGearFocus) {
+        if (overlayVisible && pendingGearFocus) {
+            pendingGearFocus = false
+            runCatching { gearFocus.requestFocus() }
+        }
+    }
     val focusHost = resolvePlayerFocusHost(
         streamPanel,
         miniGuide != null,
@@ -97,6 +107,7 @@ fun PlayerScreen(
         gearFocused = false
         resumeFocused = false
         jumpFocused = false
+        pendingGearFocus = false
     }
 
     PlayerSurface(
@@ -109,8 +120,12 @@ fun PlayerScreen(
             onOpenGuide = onOpenGuide,
             onFocusGear = {
                 viewModel.closeMiniGuide()
-                viewModel.showOverlay()
-                runCatching { gearFocus.requestFocus() }
+                if (overlayVisible) {
+                    runCatching { gearFocus.requestFocus() }
+                } else {
+                    pendingGearFocus = true
+                    viewModel.showOverlay()
+                }
             },
             onFocusTransport = {
                 viewModel.showOverlay()
@@ -122,11 +137,11 @@ fun PlayerScreen(
             },
         ),
     ) {
-        GapLayer(tune, promoState, viewModel.now(), overlayVisible)
+        GapLayer(tune, promoState, tickNow, overlayVisible)
         PlayerOverlayLayer(
             visible = overlayVisible && tune.channel != null,
             tune = tune,
-            now = viewModel.now(),
+            now = tickNow,
             digits = digits,
             captionsOn = captionsOn,
             sleepInMinutes = viewModel.sleepInMinutes(),
@@ -143,7 +158,7 @@ fun PlayerScreen(
         if (streamPanel) StreamOptionsPanel(viewModel.streams, globalCaptions = globalCaptions, onDismiss = viewModel.streams::close)
         TopLayers(notice, sleepState)
         if (digits.isNotEmpty() && !overlayVisible) DigitBadge(digits)
-        miniGuide?.let { MiniGuide(it, now = viewModel.now(), modifier = Modifier.align(Alignment.BottomCenter)) }
+        miniGuide?.let { MiniGuide(it, now = tickNow, modifier = Modifier.align(Alignment.BottomCenter)) }
     }
 }
 
@@ -190,7 +205,9 @@ private fun SyncPlayerFocus(
             streamPanel -> Unit
             miniGuideOpen -> runCatching { focuses.park.requestFocus() }
             overlayVisible && paused -> runCatching { focuses.transport.requestFocus() }
-            overlayVisible -> runCatching { focuses.gear.requestFocus() }
+            // Keep focus parked when overlay opens via OK so a second OK tap hides it cleanly;
+            // Left explicitly moves focus to the Audio & video gear.
+            overlayVisible -> Unit
             else -> {
                 onPark()
                 runCatching { focuses.park.requestFocus() }
@@ -290,4 +307,26 @@ private fun TopLayers(notice: String?, sleepState: SleepGuard.State) {
     }
 }
 
+@Composable
+private fun rememberPlayerClock(
+    overlayVisible: Boolean,
+    miniGuideOpen: Boolean,
+    tune: TuneState,
+    now: () -> kotlinx.datetime.Instant,
+): kotlinx.datetime.Instant {
+    val active = overlayVisible || miniGuideOpen || tune.status is TuneStatus.Filler || tune.status is TuneStatus.Unavailable
+    var current by remember { mutableStateOf(now()) }
+    LaunchedEffect(active, tune.airing) {
+        current = now()
+        if (!active) return@LaunchedEffect
+        while (true) {
+            delay(TICK_MS)
+            current = now()
+        }
+    }
+    return current
+}
+
 private fun <T> tween(ms: Int) = androidx.compose.animation.core.tween<T>(durationMillis = ms)
+
+private const val TICK_MS = 1_000L
