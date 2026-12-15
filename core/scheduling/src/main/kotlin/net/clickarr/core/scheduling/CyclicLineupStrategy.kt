@@ -26,9 +26,10 @@ import net.clickarr.core.model.OrderingMode
  */
 class CyclicLineupStrategy : ScheduleStrategy {
 
-    /** Per (lineup, cycle) permutation and prefix sums. Bounded so a long-running TV cannot grow it forever. */
+    /** Per (lineup, cycle) permutation and prefix sums, and per (lineup, rounding) slot geometry. True LRU. */
     private val layoutLock = Any()
-    private val layouts = LinkedHashMap<LayoutKey, CycleLayout>()
+    private val geometries = LinkedHashMap<GeometryKey, Geometry>(INITIAL_CACHE, LOAD_FACTOR, /* accessOrder= */ true)
+    private val layouts = LinkedHashMap<LayoutKey, CycleLayout>(INITIAL_CACHE, LOAD_FACTOR, /* accessOrder= */ true)
 
     override fun airingAt(channel: Channel, lineup: LineupSnapshot, at: Instant): Airing? {
         if (lineup.entries.isEmpty() || !channel.enabled) return null
@@ -65,8 +66,15 @@ class CyclicLineupStrategy : ScheduleStrategy {
     }
 
     private fun geometry(channel: Channel, lineup: LineupSnapshot): Geometry {
+        val key = GeometryKey(lineup.id.value, channel.slotRounding)
+        synchronized(layoutLock) { geometries[key] }?.let { return it }
         val slots = LongArray(lineup.entries.size) { i -> paddedMs(lineup.entries[i].duration, channel.slotRounding) }
-        return Geometry(slots, slots.sum())
+        val built = Geometry(slots, slots.sum())
+        synchronized(layoutLock) {
+            if (geometries.size >= MAX_CACHED_GEOMETRIES) geometries.remove(geometries.keys.first())
+            geometries[key] = built
+        }
+        return built
     }
 
     private fun layout(channel: Channel, lineup: LineupSnapshot, geometry: Geometry, cycle: Long): CycleLayout {
@@ -85,6 +93,8 @@ class CyclicLineupStrategy : ScheduleStrategy {
     }
 
     private class Geometry(val slotsMs: LongArray, val cycleLengthMs: Long)
+
+    private data class GeometryKey(val lineupId: String, val rounding: Duration?)
 
     private data class LayoutKey(
         val lineupId: String,
@@ -125,6 +135,9 @@ class CyclicLineupStrategy : ScheduleStrategy {
     }
 
     companion object {
+        private const val INITIAL_CACHE = 32
+        private const val LOAD_FACTOR = 0.75f
+        private const val MAX_CACHED_GEOMETRIES = 128
         private const val MAX_CACHED_LAYOUTS = 256
 
         /** A zero or negative duration would make a cycle of length zero; clamp so the math stays finite. */

@@ -40,7 +40,10 @@ class RoomCoordinatorStore(
     suspend fun assemble(h: HouseholdEntity): HouseholdState {
         val channels = db.channels().all().map { it.toModel() }
         val snapshots = db.lineups().allSnapshots()
-        val entries = db.lineups().entriesFor(snapshots.map { it.id }).groupBy { it.lineupId }
+        val entries = snapshots.map { it.id }
+            .chunked(SQL_IN_CHUNK)
+            .flatMap { chunk -> db.lineups().entriesFor(chunk) }
+            .groupBy { it.lineupId }
         return HouseholdState(
             revision = h.revision,
             schedulerVersion = h.schedulerVersion,
@@ -74,17 +77,35 @@ class RoomCoordinatorStore(
         )
         db.household().replaceDevices(state.devices.map { it.toEntity() })
         db.household().replaceServers(state.servers.map { it.toEntity() })
-        db.lineups().deleteAllEntries()
-        db.lineups().deleteAllSnapshots()
+        // Lineup snapshots are immutable by UUID: only delete removed ones and insert brand-new ones
+        // so starring a channel or renaming a group touches zero lineup_entry rows.
+        val existingSnapshots = db.lineups().allSnapshots().associateBy { it.id }
+        val incomingSnapshots = state.lineups.associateBy { it.id.value }
+        existingSnapshots.keys.forEach { id ->
+            if (id !in incomingSnapshots) db.lineups().delete(id)
+        }
         state.lineups.forEach { l ->
-            val (snap, entries) = l.toEntities()
-            db.lineups().insert(snap, entries)
+            val current = existingSnapshots[l.id.value]
+            if (current == null || current.contentHash != l.contentHash) {
+                val (snap, entries) = l.toEntities()
+                if (current != null) db.lineups().delete(l.id.value)
+                db.lineups().insert(snap, entries)
+            }
         }
         val t = now()
-        db.channels().replaceAll(state.channels.map { it.toEntity(t) })
-        db.favorites().replaceAll(state.favorites.map { it.value })
-        val (groupRows, memberRows) = toGroupEntities(state.groups)
-        db.channelGroups().replaceAll(groupRows, memberRows)
+        val existingChannels = db.channels().all().map { it.toModel() }
+        if (existingChannels != state.channels) {
+            db.channels().replaceAll(state.channels.map { it.toEntity(t) })
+        }
+        val incomingFavs = state.favorites.map { it.value }.toSet()
+        if (db.favorites().all().toSet() != incomingFavs) {
+            db.favorites().replaceAll(incomingFavs.toList())
+        }
+        val existingGroups = toChannelGroups(db.channelGroups().listGroups(), db.channelGroups().listMembers())
+        if (existingGroups != state.groups) {
+            val (groupRows, memberRows) = toGroupEntities(state.groups)
+            db.channelGroups().replaceAll(groupRows, memberRows)
+        }
     }
 
     override suspend fun loadTokens(): Map<String, PairedDevice> {
@@ -112,6 +133,7 @@ class RoomCoordinatorStore(
         const val ROLE_COORDINATOR = "COORDINATOR"
         const val ROLE_MEMBER = "MEMBER"
         private const val TOKENS_KEY = "household:tokens"
+        private const val SQL_IN_CHUNK = 500
     }
 }
 

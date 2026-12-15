@@ -56,6 +56,9 @@ class ChannelRepository @Inject constructor(
     private val clock: Clock,
     private val household: HouseholdService,
 ) {
+    /** Lineup snapshots are immutable by UUID, so caching them in memory makes tune-ins and guide rebuilds sub-millisecond. */
+    private val lineupCache = LineupCache()
+
     val channels: Flow<List<Channel>> = db.channels().observeAll().map { list -> list.map { it.toModel() } }
 
     suspend fun all(): List<Channel> = db.channels().all().map { it.toModel() }
@@ -79,8 +82,9 @@ class ChannelRepository @Inject constructor(
     suspend fun byId(id: ChannelId): Channel? = db.channels().byId(id.value)?.toModel()
 
     suspend fun lineup(id: LineupSnapshotId): LineupSnapshot? {
+        lineupCache.get(id)?.let { return it }
         val snap = db.lineups().snapshot(id.value) ?: return null
-        return toLineup(snap, db.lineups().entries(id.value))
+        return toLineup(snap, db.lineups().entries(id.value)).also(lineupCache::put)
     }
 
     /** Whether [number] is held by a channel this one cannot share it with (Channel.clashesWith). */
@@ -124,10 +128,13 @@ class ChannelRepository @Inject constructor(
     private suspend fun persist(channel: Channel, snapshot: LineupSnapshot, now: Instant): Outcome<Channel> =
         household.apply(Command.CreateChannel(channel, snapshot)).flatMap { handled ->
             if (!handled) {
-                val (snapEntity, entryEntities) = snapshot.toEntities()
-                db.lineups().insert(snapEntity, entryEntities)
-                db.channels().upsert(channel.toEntity(now))
+                db.withTransaction {
+                    val (snapEntity, entryEntities) = snapshot.toEntities()
+                    db.lineups().insert(snapEntity, entryEntities)
+                    db.channels().upsert(channel.toEntity(now))
+                }
             }
+            lineupCache.put(snapshot)
             Outcome.Success(channel)
         }
 
@@ -171,6 +178,7 @@ class ChannelRepository @Inject constructor(
                         db.lineups().orphanIds().forEach { db.lineups().delete(it) }
                     }
                 }
+                lineupCache.put(snapshot)
                 Outcome.Success(updated)
             }
         }
@@ -178,10 +186,12 @@ class ChannelRepository @Inject constructor(
 
     suspend fun delete(id: ChannelId) {
         if (routed(Command.DeleteChannel(id))) return
-        db.channels().delete(id.value)
-        db.lineups().orphanIds().forEach { db.lineups().delete(it) }
-        db.favorites().remove(FavoriteEntity(id.value))
-        db.channelGroups().deleteMembersForChannel(id.value)
+        db.withTransaction {
+            db.channels().delete(id.value)
+            db.lineups().orphanIds().forEach { db.lineups().delete(it) }
+            db.favorites().remove(FavoriteEntity(id.value))
+            db.channelGroups().deleteMembersForChannel(id.value)
+        }
     }
 
     /** Persist a new order for every non-holiday channel. Holiday channels are unchanged. */
@@ -230,25 +240,32 @@ class ChannelRepository @Inject constructor(
             }
             household.apply(Command.UpdateChannel(updated, snapshot)).flatMap { handled ->
                 if (!handled) {
-                    val (snapEntity, entryEntities) = snapshot.toEntities()
-                    db.lineups().insert(snapEntity, entryEntities)
-                    db.channels().upsert(updated.toEntity(now))
+                    db.withTransaction {
+                        val (snapEntity, entryEntities) = snapshot.toEntities()
+                        db.lineups().insert(snapEntity, entryEntities)
+                        db.channels().upsert(updated.toEntity(now))
+                    }
                 }
+                lineupCache.put(snapshot)
                 Outcome.Success(updated)
             }
         }
     }
 
-    /** Promote any pending lineup whose time has come. Cheap; called on each tune and on startup. */
+    /** Promote any pending lineup whose time has come. Cheap; skips JSON decoding and orphan queries when none are pending. */
     suspend fun applyPendingCutovers() {
+        val entities = db.channels().all()
         val now = clock.now()
-        db.channels().all().map { it.toModel() }
-            .filter { it.pendingLineup != null && it.pendingAt != null && it.pendingAt!! <= now }
-            .forEach { ch ->
+        val due = entities.filter { it.pendingLineupId != null && (it.pendingAtEpochMs ?: Long.MAX_VALUE) <= now.toEpochMilliseconds() }
+        if (due.isEmpty()) return
+        db.withTransaction {
+            due.forEach { entity ->
+                val ch = entity.toModel()
                 val promoted = ch.copy(lineup = ch.pendingLineup!!, anchor = ch.pendingAt!!, pendingLineup = null, pendingAt = null)
                 db.channels().upsert(promoted.toEntity(now))
             }
-        db.lineups().orphanIds().forEach { db.lineups().delete(it) }
+            db.lineups().orphanIds().forEach { db.lineups().delete(it) }
+        }
     }
 
     private suspend fun resolveEntries(source: ProgrammingSource): Outcome<List<LineupEntry>> {
@@ -300,3 +317,19 @@ private fun ProgrammingSource.firstRef(): MediaRef? = when (this) {
 
 /** A household refused or could not take a write; the message is user-facing. */
 class HouseholdWriteException(val error: ClickarrError) : RuntimeException(error.message)
+
+private const val MAX_CACHED_LINEUPS = 64
+
+private class LineupCache {
+    private val lock = Any()
+    private val map = object : LinkedHashMap<LineupSnapshotId, LineupSnapshot>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LineupSnapshotId, LineupSnapshot>?) =
+            size > MAX_CACHED_LINEUPS
+    }
+
+    fun get(id: LineupSnapshotId): LineupSnapshot? = synchronized(lock) { map[id] }
+
+    fun put(snapshot: LineupSnapshot) {
+        synchronized(lock) { map[snapshot.id] = snapshot }
+    }
+}

@@ -5,6 +5,12 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ## [Unreleased]
 
+### Changed
+
+- **Playback & zapping speed**: configured Media3 with a fast-start TV-safe `LoadControl` (600 ms startup buffer, 1.5 s rebuffer, 20 s RAM-safe max buffer, 5 s back-buffer), `SeekParameters.PREVIOUS_SYNC` for instant Direct Play keyframe lock-on, decoder fallback, next-airing pre-resolution 12 s before slot boundaries, debounced last-channel disk writes during channel surfing, and an in-memory LRU cache for immutable `LineupSnapshot`s.
+- **Guide & app UI performance**: eliminated 60 fps full-screen Guide recompositions during horizontal scrolling by deferring `NowLine` offsets into the layout phase, clipped `TimeHeader` so scrolled times never overlap `"Today"`, moved `GuideViewModel.rebuild` off the main thread, fixed the cached-preview debounce cancellation race, marked guide state models `@Immutable`, stopped 10-second playback position ticks from recomposing the app root (`AppNav`), fixed the `hasServer` startup race in `AppViewModel`, and configured a TV-safe Coil `SingletonImageLoader` sharing the app's `OkHttpClient`.
+- **Database, sync, scheduler & provider speed**: switched `RoomCoordinatorStore.saveState` to targeted diff writes (starring a channel or editing a group now touches zero `lineup_entry` rows instead of rewriting every lineup), wrapped local channel mutations in Room transactions, fast-pathed `applyPendingCutovers` when nothing is pending, debounced Google Drive uploads (3 s), cached slot geometry and switched to true LRU in `CyclicLineupStrategy`, fast-pathed sequential `ShuffleOrder`, eliminated per-item lambda allocation in `MediaFilter.matches`, parallelized multi-show episode fetching (`collectAllConcurrent`) for Plex and Jellyfin, moved Channel Editor title sorting to `Dispatchers.Default`, and memoized Library picker selection checks.
+
 ### Fixed
 
 - Player: tapping OK twice now toggles the channel overlay open and closed instead of opening Audio & video; Left focuses the Audio & video gear on the first press.

@@ -38,6 +38,7 @@ import net.clickarr.provider.api.VideoOption
 import net.clickarr.provider.api.allPages
 import net.clickarr.provider.api.applyExclusionCollections
 import net.clickarr.provider.api.collectAll
+import net.clickarr.provider.api.collectAllConcurrent
 import net.clickarr.provider.api.matches
 import net.clickarr.provider.api.mimeFor
 import okhttp3.OkHttpClient
@@ -107,7 +108,7 @@ class PlexProvider(
     }
 
     override suspend fun resolve(source: ProgrammingSource): Outcome<List<Playable>> = when (source) {
-        is ProgrammingSource.Shows -> collectAll(source.shows) { episodes(it) }
+        is ProgrammingSource.Shows -> collectAllConcurrent(source.shows) { episodes(it) }
         is ProgrammingSource.Library -> resolveLibrary(source)
         is ProgrammingSource.Collection ->
             playablesFrom(url("/library/collections/${source.ref.id.value}/children"))
@@ -128,7 +129,7 @@ class PlexProvider(
                     .map { all -> all.filter { source.filter.matches(it) } }
                     .flatMap { filtered -> applyExclusionCollections(filtered, source.filter.excludeCollections) }
                 LibraryKind.SHOWS -> allPages { shows(source.library, it) }.flatMap { all ->
-                    collectAll(all.filter { source.filter.matches(it) }.map { it.ref }) { episodes(it) }
+                    collectAllConcurrent(all.filter { source.filter.matches(it) }.map { it.ref }) { episodes(it) }
                 }.flatMap { episodes -> applyExclusionCollections(episodes, source.filter.excludeCollections) }
                 LibraryKind.OTHER -> Outcome.Success(emptyList())
             }

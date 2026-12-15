@@ -60,6 +60,7 @@ class DriveSync(
     private val lock = Mutex()
     private var pollJob: Job? = null
     private var linkJob: Job? = null
+    private var pushJob: Job? = null
 
     suspend fun start() {
         if (!auth.isSignedIn()) {
@@ -86,6 +87,7 @@ class DriveSync(
     fun stop() {
         pollJob?.cancel()
         linkJob?.cancel()
+        pushJob?.cancel()
     }
 
     /** Leaving Drive sync: forget the base revision and queue, so a later re-enable cannot push a stale state over the file. */
@@ -139,7 +141,7 @@ class DriveSync(
         _status.value = Status.SignedOut
     }
 
-    /** A local write: apply through the reducer, queue the command, push. */
+    /** A local write: apply through the reducer, queue the command, and debounce the background push. */
     suspend fun apply(command: Command): Outcome<Unit> = lock.withLock {
         val local = store.loadState() ?: return Outcome.Failure(ClickarrError.Invalid("Nothing to sync yet"))
         val next = when (val r = reducer.apply(local, command, clock.now())) {
@@ -149,7 +151,15 @@ class DriveSync(
         store.saveState(next)
         setPending(pending() + command)
         Outcome.Success(Unit)
-    }.also { if (it is Outcome.Success) scope.launch { syncNow() } }
+    }.also {
+        if (it is Outcome.Success) {
+            pushJob?.cancel()
+            pushJob = scope.launch {
+                delay(PUSH_DEBOUNCE)
+                syncNow()
+            }
+        }
+    }
 
     suspend fun syncNow() {
         if (_status.value !is Status.SignedIn) return
@@ -261,5 +271,6 @@ class DriveSync(
         private const val KEY_PENDING = "drive:pending"
         private val POLL = 15.minutes
         private val SLOW_DOWN_STEP = 5.seconds
+        private val PUSH_DEBOUNCE = 3.seconds
     }
 }

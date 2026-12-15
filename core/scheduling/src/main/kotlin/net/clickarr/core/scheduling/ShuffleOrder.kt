@@ -26,6 +26,7 @@ internal object ShuffleOrder {
         seed: Long,
         cycle: Long,
     ): IntArray {
+        if (order == OrderingMode.SEQUENTIAL && runs == null) return IntArray(entries.size) { it }
         val units = baseUnits(entries, order, runs, seed, cycle).toMutableList()
         if (order == OrderingMode.SHUFFLE && cycle > 0L && units.size >= 3) {
             val prevTail = baseUnits(entries, order, runs, seed, cycle - 1L).last().last()

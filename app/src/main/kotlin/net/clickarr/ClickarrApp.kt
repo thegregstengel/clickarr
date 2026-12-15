@@ -29,7 +29,6 @@ import net.clickarr.feature.channels.SuggestScreen
 import net.clickarr.feature.player.PlayerScreen
 import net.clickarr.feature.player.PlayerViewModel
 import net.clickarr.feature.setup.SetupScreen
-import net.clickarr.playback.core.TuneStatus
 import net.clickarr.playback.core.VideoHostMode
 import net.clickarr.playback.core.videoHostMode
 import net.clickarr.ui.design.ClickarrColors
@@ -75,7 +74,8 @@ private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
     var pendingChannel by remember { mutableStateOf<ChannelId?>(null) }
     // Activity scope: AppNav sits outside NavHost, so this player survives player <-> shell navigation.
     val playerVm: PlayerViewModel? = if (hasWatched) hiltViewModel<PlayerViewModel>() else null
-    val tune = if (playerVm == null) null else playerVm.tune.collectAsState().value
+    // Observe only distinct (hasChannel, isIdle) transitions so 10-second position ticks never recompose the app root.
+    val session = if (playerVm == null) (false to true) else playerVm.sessionActive.collectAsState().value
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val mode = videoHostMode(
@@ -83,8 +83,8 @@ private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
         onShellRoute = route?.startsWith("shell") == true,
         shellShowsGuide = shellShowsGuide,
         hasPlayer = playerVm != null,
-        hasChannel = tune?.channel != null,
-        isIdle = tune == null || tune.status == TuneStatus.Idle,
+        hasChannel = session.first,
+        isIdle = session.second,
     )
     if (playerVm != null && pendingChannel != null) {
         PendingGuideTune(playerVm, pendingChannel) { pendingChannel = null }

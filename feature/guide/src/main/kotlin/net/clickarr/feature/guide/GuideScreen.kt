@@ -42,6 +42,7 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.Animatable
@@ -130,20 +131,22 @@ fun GuideScreen(
     val focus = remember(w.rows.size) { GuideFocus(w.rows.size) }
     val scroll = remember { GuideScroll() }
     val density = LocalDensity.current
-    var focused by remember { mutableStateOf<Airing?>(null) }
+    var focused by remember { mutableStateOf<Pair<Channel, Airing>?>(null) }
     var details by remember { mutableStateOf<Pair<Channel, Airing>?>(null) }
 
-    val actions = GuideActions(
-        onFocusAiring = { focused = it; viewModel.focus(it) },
-        onDetails = { details = it },
-        onTune = { ch -> viewModel.tune(ch) { onWatch(ch.id) } },
-        onToggleChannel = { ch ->
-            when (filter) {
-                is GuideFilter.Group -> viewModel.toggleGroupMember(filter.id, ch.id)
-                GuideFilter.All, GuideFilter.Favorites -> viewModel.toggleFavorite(ch.id)
-            }
-        },
-    )
+    val actions = remember(viewModel, filter, onWatch) {
+        GuideActions(
+            onFocusAiring = { ch, airing -> focused = ch to airing; viewModel.focus(airing) },
+            onDetails = { details = it },
+            onTune = { ch -> viewModel.tune(ch) { onWatch(ch.id) } },
+            onToggleChannel = { ch ->
+                when (filter) {
+                    is GuideFilter.Group -> viewModel.toggleGroupMember(filter.id, ch.id)
+                    GuideFilter.All, GuideFilter.Favorites -> viewModel.toggleFavorite(ch.id)
+                }
+            },
+        )
+    }
     val pane = GuidePane(focused, preview, details, liveInsetActive, onVideoInsetBounds)
     // Two hours fill the grid at any size setting: four half-hour columns beside the channel column.
     BoxWithConstraints {
@@ -158,8 +161,9 @@ fun GuideScreen(
 }
 
 /** Focused program, the details card, and the live inset well. */
-private class GuidePane(
-    val focused: Airing?,
+@Immutable
+private data class GuidePane(
+    val focused: Pair<Channel, Airing>?,
     val preview: GuideViewModel.Preview?,
     val details: Pair<Channel, Airing>?,
     val liveInsetActive: Boolean,
@@ -167,8 +171,9 @@ private class GuidePane(
 )
 
 /** Everything a row can ask the screen to do. */
-private class GuideActions(
-    val onFocusAiring: (Airing) -> Unit,
+@Immutable
+private data class GuideActions(
+    val onFocusAiring: (Channel, Airing) -> Unit,
     val onDetails: (Pair<Channel, Airing>?) -> Unit,
     val onTune: (Channel) -> Unit,
     val onToggleChannel: (Channel) -> Unit,
@@ -196,7 +201,10 @@ private fun GuideBody(
             scope.launch { grid.focusRow(currentRow(), w.now) }
         }
     }
-    val focusedChannel = pane.focused?.let { airing -> w.rows.firstOrNull { airing in it.airings }?.channel }
+    val focusedChannel = pane.focused?.first
+    val focusedAiring = pane.focused?.second
+    val density = LocalDensity.current
+    val channelColPx = with(density) { CHANNEL_COLUMN.roundToPx() }
     Column(
         Modifier
             .fillMaxSize()
@@ -205,14 +213,18 @@ private fun GuideBody(
             .onFocusChanged { if (!it.hasFocus) entered[0] = false },
     ) {
         GuidePreviewBand(
-            airing = pane.focused,
+            airing = focusedAiring,
             channel = focusedChannel,
-            preview = pane.preview?.takeIf { it.ref == pane.focused?.entry?.ref },
+            preview = pane.preview?.takeIf { it.ref == focusedAiring?.entry?.ref },
             liveInsetActive = pane.liveInsetActive,
             onVideoInsetBounds = pane.onVideoInsetBounds,
         )
         TimeHeader(w.from, w.to, grid.halfHourWidth, scroll)
-        Box(Modifier.weight(1f)) {
+        Box(
+            Modifier
+                .weight(1f)
+                .onSizeChanged { scroll.viewportSize = (it.width - channelColPx).coerceAtLeast(0) },
+        ) {
             if (w.rows.isEmpty()) {
                 emptyGuideMessage(filter)?.let { message ->
                     Text(
@@ -244,7 +256,7 @@ private fun GuideBody(
                     grid.focusRow(currentRow(), w.now)
                 }
             }
-            NowLine(w, minutePx, scroll.value)
+            NowLine(w, minutePx, scroll)
             pane.details?.let { (ch, a) ->
                 DetailsCard(
                     channel = ch,
@@ -270,13 +282,15 @@ private fun TimeHeader(from: Instant, to: Instant, halfHourWidth: Dp, scroll: Gu
         Box(Modifier.width(CHANNEL_COLUMN), contentAlignment = Alignment.CenterStart) {
             Text("Today", style = ClickarrTextStyles.Caption, color = ClickarrColors.TextSecondary)
         }
-        Row(Modifier.offset { IntOffset(-scroll.value, 0) }) {
-            var t = from
-            while (t < to) {
-                Box(Modifier.width(halfHourWidth), contentAlignment = Alignment.CenterStart) {
-                    Text(headerLabel(t), style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary)
+        Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
+            Row(Modifier.offset { IntOffset(-scroll.value, 0) }) {
+                var t = from
+                while (t < to) {
+                    Box(Modifier.width(halfHourWidth), contentAlignment = Alignment.CenterStart) {
+                        Text(headerLabel(t), style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary)
+                    }
+                    t += 30.minutes
                 }
-                t += 30.minutes
             }
         }
     }
@@ -435,7 +449,7 @@ private fun GuideRow(
             onRowFocused = { scope.launch { grid.listState.ensureRowVisible(rowIndex) } },
             onToggleChannel = { actions.onToggleChannel(row.channel) },
         )
-        Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { scroll.viewportSize = it.width }) {
+        Box(Modifier.fillMaxSize().clipToBounds()) {
             Layout(
                 modifier = Modifier.offset { IntOffset(-scroll.value, 0) },
                 content = {
@@ -455,7 +469,7 @@ private fun GuideRow(
                                 },
                             onFocus = {
                                 onEnter()
-                                actions.onFocusAiring(airing)
+                                actions.onFocusAiring(row.channel, airing)
                                 scope.launch {
                                     grid.listState.ensureRowVisible(rowIndex)
                                     scroll.keepTimeInView(focusTime, window.from, minutePx, halfHourPx)
@@ -482,13 +496,13 @@ private fun GuideRow(
                 val placeables = measurables.mapIndexed { i, m ->
                     val a = row.airings[i]
                     val start = maxOf(a.start, window.from)
-                    val w = ((a.end - start).inWholeMinutes * minutePx).toInt().coerceAtLeast(1)
+                    val w = ((a.end - start).inWholeSeconds * minutePx / SECONDS_PER_MINUTE).roundToInt().coerceAtLeast(1)
                     m.measure(constraints.copy(minWidth = w, maxWidth = w))
                 }
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     placeables.forEachIndexed { i, p ->
                         val start = maxOf(row.airings[i].start, window.from)
-                        p.place(((start - window.from).inWholeMinutes * minutePx).toInt(), 0)
+                        p.place(((start - window.from).inWholeSeconds * minutePx / SECONDS_PER_MINUTE).roundToInt(), 0)
                     }
                 }
             }
@@ -683,14 +697,21 @@ private fun DetailsCard(
 }
 
 @Composable
-private fun NowLine(window: GuideViewModel.Window, minutePx: Float, scrollPx: Int) {
-    val density = LocalDensity.current
-    val offsetPx = ((window.now - window.from).inWholeMinutes * minutePx).toInt() - scrollPx
-    val x = with(density) { offsetPx.toDp() } + CHANNEL_COLUMN
-    if (offsetPx >= 0) {
-        Box(Modifier.padding(start = x).width(2.dp).fillMaxHeight().background(ClickarrColors.AccentGlow))
+private fun NowLine(window: GuideViewModel.Window, minutePx: Float, scroll: GuideScroll) {
+    // Defer scroll.value reads into Modifier.offset so horizontal scrolling never recomposes GuideBody at 60fps.
+    val baseOffsetPx = ((window.now - window.from).inWholeSeconds * minutePx / SECONDS_PER_MINUTE).roundToInt()
+    Box(Modifier.padding(start = CHANNEL_COLUMN).fillMaxSize().clipToBounds()) {
+        Box(
+            Modifier
+                .offset { IntOffset(baseOffsetPx - scroll.value, 0) }
+                .width(2.dp)
+                .fillMaxHeight()
+                .background(ClickarrColors.AccentGlow),
+        )
     }
 }
+
+private const val SECONDS_PER_MINUTE = 60f
 
 /** Midnight columns carry the day, so a window that crosses it reads "Sat 12:00 AM". */
 private fun headerLabel(instant: Instant): String {
@@ -731,7 +752,8 @@ private fun emptyGuideMessage(filter: GuideFilter): String? = when (filter) {
 }
 
 /** The star still means favorite. On a group, OK removes the channel, so the spoken hint says that. */
-private class ChannelBadge(val favorite: Boolean, val okDescription: String)
+@Immutable
+private data class ChannelBadge(val favorite: Boolean, val okDescription: String)
 
 private fun channelBadge(favorite: Boolean, filter: GuideFilter): ChannelBadge {
     val description = when (filter) {
