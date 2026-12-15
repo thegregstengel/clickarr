@@ -5,7 +5,19 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ## [Unreleased]
 
+### Added
+
+- **Cable & streaming remote mastery**:
+  - **Last Channel / Recall** (`Key.LastChannel` and quick action in the player side panel) to bounce back to the previous channel.
+  - **Start Over** (watch the current program from 0:00 on both Direct Play and HLS) and **Instant Replay (`-10s`) / Skip Forward (`+30s`)** via media rewind/fast-forward keys.
+  - **Surfable mini-guide**: scrollable `LazyRow` across programs with Up/Down to peek at other channels while live video plays above and OK to tune straight in.
+  - **In-player Playback & Sleep controls**: Pause/Resume (so remotes without a dedicated Play/Pause button can pause), Start Over, Previous channel, and Sleep timer (`30m`, `60m`, `End of this program`, `Cancel`) directly in the player side panel without leaving playback.
+  - **Instant channel number entry**: live channel-name preview while typing digits, OK commits immediately, Back cancels, and unknown numbers show a clear notice.
+  - **80s Cable theme**: new classic Prevue-style sapphire blue & warm amber-gold palette under Settings, General, Theme.
+
 ### Changed
+
+- **Design system & hygiene**: fixed Dracula primary-button contrast (`#1E1F29` on `#BD93F9`), cached `ClickarrPalette.brandGradient` and `ClickarrTheme` color schemes, switched `ClickarrGlyphs.byName` to O(1) map lookup, rendered channel glyph icons in the player overlay and mini-guide, enforced the 18 sp TV readability floor and tabular channel numbers in the Guide, replaced the misleading favorite star on Group tabs with a clear remove glyph (`×`), isolated scroll state per Settings section and made the General clock tick live, removed dead Gradle/ProGuard/website AI mockup assets (2.75 MB), and updated `site/index.html`, `site/privacy/`, and `README.md`.
 
 - **Playback & zapping speed**: configured Media3 with a fast-start TV-safe `LoadControl` (600 ms startup buffer, 1.5 s rebuffer, 20 s RAM-safe max buffer, 5 s back-buffer), `SeekParameters.PREVIOUS_SYNC` for instant Direct Play keyframe lock-on, decoder fallback, next-airing pre-resolution 12 s before slot boundaries, debounced last-channel disk writes during channel surfing, and an in-memory LRU cache for immutable `LineupSnapshot`s.
 - **Guide & app UI performance**: eliminated 60 fps full-screen Guide recompositions during horizontal scrolling by deferring `NowLine` offsets into the layout phase, clipped `TimeHeader` so scrolled times never overlap `"Today"`, moved `GuideViewModel.rebuild` off the main thread, fixed the cached-preview debounce cancellation race, marked guide state models `@Immutable`, stopped 10-second playback position ticks from recomposing the app root (`AppNav`), fixed the `hasServer` startup race in `AppViewModel`, and configured a TV-safe Coil `SingletonImageLoader` sharing the app's `OkHttpClient`.

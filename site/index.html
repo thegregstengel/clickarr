@@ -142,7 +142,7 @@
         <a class="btn ghost" href="https://github.com/thegregstengel/clickarr/releases/tag/nightly">Nightly build</a>
         <a class="btn ghost" href="https://github.com/thegregstengel/clickarr">View on GitHub</a>
       </div>
-      <div class="shot"><img src="assets/screen-player-overlay.png" alt="Clickarr playing The Office on channel 10 with the channel overlay visible" width="1540" height="1010"></div>
+      <div class="shot"><img src="assets/screens/player.png" alt="Clickarr playing The Office on channel 1 with the channel overlay visible" width="1280" height="720"></div>
     </div>
   </section>
 
@@ -205,12 +205,12 @@ Parks and Rec is 22 minutes in.</pre>
       <p class="lead">Real screens, captured by the test suite on every build.</p>
       <div class="grid">
         <div class="tile"><img src="assets/screens/guide.png" alt="Program guide grid with a now-line and a preview card" loading="lazy"><div><h3>Guide</h3><p>Two hours across, a now-line, a 16:9 live inset of what is playing, a preview card with artwork, air dates, content ratings, and synopsis, plus Favorites and channel groups in the top bar. Up and down follow the time column, OK tunes in.</p></div></div>
-        <div class="tile"><img src="assets/screens/editor.png" alt="Channel editor with name, number, icon palette, order, and time slots" loading="lazy"><div><h3>Channels</h3><p>Build a channel from a library (genres, decades, years, ratings, exclude collections, multi-select titles), combined cross-library sources, Recently Added, or bulk collections and playlists. In order or shuffled, with episodes in a row and back-to-back or padded slots.</p></div></div>
+        <div class="tile"><img src="assets/screens/editor.png" alt="Channel editor with name, number, icon palette, order, and time slots" loading="lazy"><div><h3>Channels</h3><p>Build a channel from a library (genres, decades, years, ratings, exclude collections, multi-select titles with 0-9/A-Z jump), combined cross-library sources, or bulk collections and playlists. In order or shuffled, with episodes in a row and back-to-back or padded slots.</p></div></div>
         <div class="tile"><img src="assets/screens/holidays.png" alt="Holiday channels list with Christmas on at channel 100" loading="lazy"><div><h3>Holiday channels</h3><p>Valentine's Day and Easter for the week before, Halloween, Thanksgiving, and Christmas from the first of the month. Fill one from genres, collections, playlists, TV shows, or titles you pick; it appears in the guide in season and comes back every year, all on one shared channel number.</p></div></div>
         <div class="tile"><img src="assets/screens/household.png" alt="Household settings showing a member connected to a coordinator" loading="lazy"><div><h3>Household</h3><p>Several TVs share one lineup and agree on the schedule over your own Wi-Fi, paired with a PIN over TLS. No extra server, no cloud account. Or sync through Google Drive for TVs in different homes.</p></div></div>
         <div class="tile"><img src="assets/screens/jellyfin.png" alt="Jellyfin sign-in with Quick Connect or username and password" loading="lazy"><div><h3>Plex or Jellyfin</h3><p>Pick your server at first run. Plex signs in with a code at plex.tv/link; Jellyfin with Quick Connect from any Jellyfin app, or a username and password sent once, keeping only the token.</p></div></div>
         <div class="tile"><img src="assets/screens/jellyfin-settings.png" alt="Settings with the Jellyfin section open and Plex disabled" loading="lazy"><div><h3>One server per TV</h3><p>Settings has a section for Plex and one for Jellyfin; the one you do not use is switched off. TVs that share a lineup share a server, and Clickarr checks before it syncs.</p></div></div>
-        <div class="tile"><img src="assets/screens/player.png" alt="Player overlay with channel number, program, episode, and Up Next" loading="lazy"><div><h3>Player</h3><p>Tune in mid-episode, pause, resume, or Jump to Live. Left opens Audio &amp; video for version, audio, and subtitle tracks; Right shows what is coming up. The overlay has the channel, the program, a subtle Direct Play/Remux/Transcode badge, and Up Next.</p></div></div>
+        <div class="tile"><img src="assets/screens/player.png" alt="Player overlay with channel number, program, episode, and Up Next" loading="lazy"><div><h3>Player</h3><p>Tune in mid-episode, pause, resume, Start Over, instant replay (-10s), Recall last channel, or Jump to Live. Left opens Playback &amp; streams (controls, sleep timer, version, audio, and subtitle tracks); Right opens a surfable mini-guide across channels.</p></div></div>
         <div class="tile"><img src="assets/screens/suggest.png" alt="Suggested channels list built from the library" loading="lazy"><div><h3>Suggest channels</h3><p>Clickarr reads your library once and proposes up to 24 starter channels: rerun channels, collections (including merged cross-library collections), playlists, Recently Added, TV networks and movie studios, genres, decades, and a shuffled movie channel. Untick what you do not want; nothing is created until you say so.</p></div></div>
       </div>
     </div>
@@ -224,7 +224,7 @@ Parks and Rec is 22 minutes in.</pre>
         <div class="group">
           <h3>Channels your way</h3>
           <ul>
-            <li><b>Custom channel</b> from a <b>library</b> (genre, decade, year range, rating, and exclude-collection filters plus live title search), <b>combined cross-library sources</b>, <b>Recently Added</b>, or <b>bulk collections and playlists</b>.</li>
+            <li><b>Custom channel</b> from a <b>library</b> (genre, decade, year range, rating, and exclude-collection filters with 0-9/A-Z letter jump), <b>combined cross-library sources</b>, or <b>bulk collections and playlists</b> (plus <b>Recently Added</b> from Suggest channels).</li>
             <li><b>Channel groups, reorder, and delete</b> on Settings, Channels: named mood views (like Kids or Background TV) in the top bar, synced across your household; holiday channels keep their numbers.</li>
             <li><b>In order or shuffled</b> (with anti-repeat cycle spacing, <b>2 or 3 episodes in a row</b>, and <b>Restart from episode 1</b> for sequential channels).</li>
             <li><b>Back to back</b>, or on 15, 30, or 60-minute slots with a <b>"Coming up next" promo</b> between programs: the next show's backdrop, time, and synopsis over its theme music.</li>

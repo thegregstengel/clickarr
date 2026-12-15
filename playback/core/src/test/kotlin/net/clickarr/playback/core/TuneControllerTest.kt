@@ -530,4 +530,23 @@ class TuneControllerTest {
         runCurrent()
         h.controller.state.value.status.shouldBeInstanceOf<TuneStatus.Unavailable>()
     }
+
+    @Test
+    fun `startOver and seekRelative move direct play and mark behind live`() = runTest {
+        val h = Harness(this, provider, lineup, anchor + 5.minutes)
+        h.controller.tune(channel)
+        advanceTimeBy(301)
+        runCurrent()
+        h.engine.emit(PlayerEvent.FirstFrame)
+        runCurrent()
+
+        h.controller.seekRelative((-10).seconds) shouldBe true
+        (h.controller.state.value.position < 5.minutes) shouldBe true
+        h.controller.state.value.behindLive shouldBe true
+
+        h.controller.startOver()
+        h.controller.state.value.position shouldBe kotlin.time.Duration.ZERO
+        h.controller.state.value.behindLive shouldBe true
+        h.engine.position() shouldBe kotlin.time.Duration.ZERO
+    }
 }

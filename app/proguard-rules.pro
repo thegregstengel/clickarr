@@ -1,6 +1,5 @@
-# Ktor CIO server, SLF4J, BouncyCastle (spike only) under R8.
+# Ktor CIO server, SLF4J, and BouncyCastle (SPAKE2 pairing) under R8.
 -dontwarn org.slf4j.**
--dontwarn org.bouncycastle.**
 -keep class org.bouncycastle.jcajce.provider.** { *; }
 
 # kotlinx.serialization

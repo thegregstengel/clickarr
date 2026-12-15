@@ -29,12 +29,21 @@ internal fun playerKey(
         down && native.repeatCount == 0 && vm.sleep.onInput() -> true
         // Audio & video list owns OK and D-pad via Compose focus; do not steal them for channel change.
         passesToFocusedChild(host, event.key) -> false
-        host != PlayerFocusHost.StreamPanel && ok -> okKey(event, vm, host)
+        ok -> handleOk(event, vm, host, down)
         !down -> false
         native.keyCode == android.view.KeyEvent.KEYCODE_CAPTIONS -> true.also { vm.toggleCaptions() }
         host == PlayerFocusHost.MiniGuide -> handleMiniGuideKey(event.key, vm, onFocusGear)
         else -> handleKey(event.key, vm, host, onOpenGuide, onFocusGear, onFocusTransport, onFocusJump)
     }
+}
+
+private fun handleOk(event: KeyEvent, vm: PlayerViewModel, host: PlayerFocusHost, down: Boolean): Boolean {
+    if (vm.digits.value.isNotEmpty()) {
+        if (down) vm.commitDigits()
+        return true
+    }
+    if (host == PlayerFocusHost.StreamPanel) return false
+    return okKey(event, vm, host)
 }
 
 /**
@@ -75,14 +84,21 @@ private fun handleKey(
         Key.Menu -> onOpenGuide
         Key.DirectionLeft -> leftTarget(host, paused, onFocusGear, onFocusTransport)
         Key.DirectionRight -> rightTarget(host, transportUp, onFocusTransport, onFocusJump, vm::openMiniGuide)
-        Key.MediaPlayPause, Key.Spacebar -> ({ vm.transport(TransportAction.PLAY_PAUSE) })
-        Key.MediaPlay -> ({ vm.transport(TransportAction.PLAY) })
-        Key.MediaPause -> ({ vm.transport(TransportAction.PAUSE) })
         in DIGIT_KEYS -> ({ vm.enterDigit(DIGIT_KEYS.indexOf(key)) })
-        else -> null
+        else -> mediaAction(key, vm)
     }
     action?.invoke()
     return action != null
+}
+
+private fun mediaAction(key: Key, vm: PlayerViewModel): (() -> Unit)? = when (key) {
+    Key.MediaPlayPause, Key.Spacebar -> ({ vm.transport(TransportAction.PLAY_PAUSE) })
+    Key.MediaPlay -> ({ vm.transport(TransportAction.PLAY) })
+    Key.MediaPause -> ({ vm.transport(TransportAction.PAUSE) })
+    Key.MediaRewind, Key.MediaSkipBackward -> vm::instantReplay
+    Key.MediaFastForward, Key.MediaSkipForward -> vm::skipForward
+    Key.LastChannel -> vm::lastChannel
+    else -> null
 }
 
 /** Left returns to the gear, or from Jump to Live back to Resume while paused. */
@@ -107,8 +123,8 @@ private fun rightTarget(
 }
 
 /**
- * Inside the mini-guide: Right moves ahead; Left moves back or, on the first card, returns to the gear.
- * OK closes (Back closes through the BackHandler).
+ * Inside the mini-guide: Right/Left moves across upcoming programs; Up/Down peeks at neighboring channels
+ * while live video continues above; OK tunes if peeking another channel or closes on the current channel.
  */
 private fun handleMiniGuideKey(key: Key, vm: PlayerViewModel, onFocusGear: () -> Unit): Boolean {
     when (key) {
@@ -117,7 +133,9 @@ private fun handleMiniGuideKey(key: Key, vm: PlayerViewModel, onFocusGear: () ->
             if (guide != null && guide.index > 0) vm.moveMiniGuide(-1) else onFocusGear()
         }
         Key.DirectionRight -> vm.moveMiniGuide(+1)
-        Key.DirectionCenter, Key.Enter -> vm.closeMiniGuide()
+        Key.DirectionUp -> vm.stepMiniGuideChannel(-1)
+        Key.DirectionDown -> vm.stepMiniGuideChannel(+1)
+        Key.DirectionCenter, Key.Enter -> vm.confirmMiniGuide()
         else -> return false
     }
     return true

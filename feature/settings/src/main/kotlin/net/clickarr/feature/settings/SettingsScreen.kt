@@ -28,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -37,6 +38,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
 import net.clickarr.data.UpdateChecker
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrPalettes
@@ -136,12 +138,15 @@ private fun SettingsBody(
                 }
             }
         } else {
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text(shown.label, style = ClickarrTextStyles.ScreenTitle)
-                SettingsPane(shown, park, appVersion, appVersionCode, actions, channelsEntry, viewModel)
+            // Key scroll state per section so scrolling in Channels does not leave About/Server scrolled down.
+            key(shown) {
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(shown.label, style = ClickarrTextStyles.ScreenTitle)
+                    SettingsPane(shown, park, appVersion, appVersionCode, actions, channelsEntry, viewModel)
+                }
             }
         }
     }
@@ -197,7 +202,7 @@ private fun SettingsPane(
         SettingsSection.CHANNELS -> ChannelsPane(viewModel, actions, park, entryFocus = channelsEntry)
         SettingsSection.PLAYBACK -> PlaybackPane()
         SettingsSection.SYNC -> SyncPane()
-        SettingsSection.DIAGNOSTICS -> DiagnosticsPane()
+        SettingsSection.DIAGNOSTICS -> Unit
         SettingsSection.ABOUT -> AboutPane(appVersion, appVersionCode, viewModel, actions)
     }
 }
@@ -239,13 +244,21 @@ private fun GeneralPane(vm: SettingsViewModel, park: FocusPark) {
         vm.setOverlayTimeout(it)
     }
     Label("Time")
-    Caption("Now ${AppTime.timeOfDay(vm.now())}. Automatic time checks a public time server so the guide lines up with the clock.")
+    var clockText by remember { mutableStateOf(AppTime.timeOfDay(vm.now())) }
+    LaunchedEffect(g.timeZoneId, g.autoTime) {
+        while (true) {
+            clockText = AppTime.timeOfDay(vm.now())
+            delay(CLOCK_REFRESH_MS)
+        }
+    }
+    Caption("Now $clockText. Automatic time checks a public time server so the guide lines up with the clock.")
     PickerRow("Clock", CLOCKS, g.autoTime) { vm.setAutoTime(it) }
     PickerRow("Time zone", zoneOptions(), g.timeZoneId) { vm.setTimeZone(it) }
     LockBlock(vm.lock, park)
 }
 
 private const val MS_PER_S = 1_000
+private const val CLOCK_REFRESH_MS = 15_000L
 private val OVERLAY_SECONDS = listOf(3, 5, 8)
 private val SIZES = listOf(PickerOption(0.55f, "Small"), PickerOption(0.65f, "Medium"), PickerOption(0.75f, "Large"))
 private val CLOCKS = listOf(

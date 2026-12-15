@@ -38,8 +38,9 @@ data class ClickarrPalette(
     val textSecondary: Color,
     val textMuted: Color,
     val focusRing: Color,
+    val onAccent: Color = Color.White,
 ) {
-    val brandGradient: Brush get() = Brush.linearGradient(listOf(accentCyan, accentPrimary, accentMagenta))
+    val brandGradient: Brush = Brush.linearGradient(listOf(accentCyan, accentPrimary, accentMagenta))
 }
 
 object ClickarrPalettes {
@@ -88,9 +89,23 @@ object ClickarrPalettes {
         statusOk = Color(0xFF50FA7B), statusWarn = Color(0xFFFFB86C), statusError = Color(0xFFFF5555),
         textPrimary = Color(0xFFF8F8F2), textSecondary = Color(0xFFBFC2D0), textMuted = Color(0xFF6272A4),
         focusRing = Color(0xFFF8F8F2).copy(alpha = 0.8f),
+        onAccent = Color(0xFF1E1F29),
     )
 
-    val all: List<ClickarrPalette> = listOf(Default, Dark, Light, Dracula)
+    /** Classic 80s/90s Prevue Guide sapphire blue with warm amber-gold focus and electric cyan glow. */
+    val Cable80s = ClickarrPalette(
+        name = "cable80s", label = "80s Cable", isLight = false,
+        bgBase = Color(0xFF060E24), bgPanel = Color(0xFF0C1A3D), bgSurface = Color(0xFF122454), bgCell = Color(0xFF19306B),
+        bgCellBorder = Color(0xFF0E204E), bgElevated = Color(0xFF203A7D),
+        accentPrimary = Color(0xFFF5B82E), accentPrimaryDeep = Color(0xFF1D4ED8), accentGlow = Color(0xFF38D9FF),
+        accentCyan = Color(0xFF38D9FF), accentViolet = Color(0xFF7B9CFF), accentMagenta = Color(0xFFFF6B9D),
+        statusOk = Color(0xFF2CE58A), statusWarn = Color(0xFFF5B82E), statusError = Color(0xFFFF5C6C),
+        textPrimary = Color(0xFFF6F8FF), textSecondary = Color(0xFFB8C7E8), textMuted = Color(0xFF778BB8),
+        focusRing = Color(0xFFFFE599).copy(alpha = 0.9f),
+        onAccent = Color(0xFF060E24),
+    )
+
+    val all: List<ClickarrPalette> = listOf(Default, Dark, Light, Dracula, Cable80s)
 
     fun byName(name: String?): ClickarrPalette = all.firstOrNull { it.name == name } ?: Default
 }

@@ -54,5 +54,7 @@ object ClickarrGlyphs {
     Glyph("drumstick", "Feast", R.drawable.ic_glyph_drumstick),
     )
 
-    fun byName(name: String): Glyph? = all.firstOrNull { it.name == name }
+    private val byNameMap: Map<String, Glyph> = all.associateBy { it.name }
+
+    fun byName(name: String): Glyph? = byNameMap[name]
 }

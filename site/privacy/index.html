@@ -21,19 +21,19 @@
   <p class="meta">Effective 11 October 2026. This policy covers the Clickarr app for Android TV, Google TV, and Fire TV, and the clickarr.net website.</p>
 
   <h2>The short version</h2>
-  <p>Clickarr has no servers, no accounts, no analytics, and no advertising. It runs on your TV and talks to your own Plex server. Nothing about you is sent to the Clickarr project.</p>
+  <p>Clickarr has no servers, no accounts, no analytics, and no advertising. It runs on your TV and talks to your own Plex or Jellyfin server. Nothing about you is sent to the Clickarr project.</p>
 
   <h2>What stays on your TV</h2>
   <ul>
-    <li>Your Plex sign-in token, stored in the TV's Android Keystore. It never leaves the TV and is never synchronized to other devices.</li>
+    <li>Your Plex or Jellyfin sign-in token, stored in the TV's Android Keystore. It never leaves the TV and is never synchronized to other devices.</li>
     <li>Your channels, favorites, settings, and a short redacted diagnostic log.</li>
   </ul>
 
-  <h2>Talking to your Plex server</h2>
-  <p>Clickarr requests library metadata, artwork, and video from the Plex server you signed into, and, if you turn it on, tells that server which episodes you watched. That traffic is between your TV and your server. Plex, Inc. is a separate company with its own privacy policy.</p>
+  <h2>Talking to your media server</h2>
+  <p>Clickarr requests library metadata, artwork, and video from the Plex or Jellyfin server you signed into, and, if you turn it on, tells that server which episodes you watched. That traffic is between your TV and your server. Plex, Inc. and the Jellyfin project are separate from Clickarr.</p>
 
   <h2>Households on your Wi-Fi</h2>
-  <p>If you pair several TVs as a household, they exchange the channel lineup over your local network using TLS. They never exchange Plex credentials.</p>
+  <p>If you pair several TVs as a household, they exchange the channel lineup over your local network using TLS. They never exchange media server credentials.</p>
 
   <h2>Google Drive sync (optional)</h2>
   <p>If you choose Google Drive sync, Clickarr asks Google for two permissions: to see your account's email address, so the Settings screen can show which account is linked, and to create and edit files that Clickarr itself created in your Google Drive (the <code>drive.file</code> scope). It keeps one small JSON file, your channel lineup, in a folder named Clickarr in your Drive. It cannot see any other file in your Drive. The sign-in token is stored in the TV's Keystore. Signing out revokes the token with Google and removes it from the TV. Deleting the Clickarr folder from your Drive removes the data; Clickarr's use of Google user data complies with the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
