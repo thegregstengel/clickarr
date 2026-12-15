@@ -36,53 +36,77 @@ class SecretStore(context: Context, fileName: String = "secrets.bin") {
     private val mutex = Mutex()
     private val json = Json
     private val serializer = MapSerializer(String.serializer(), String.serializer())
+    private val random = SecureRandom()
     private var cache: Map<String, String>? = null
+    private var cachedKey: SecretKey? = null
 
     @Volatile
     var usingSoftwareKey: Boolean = false
         private set
 
-    suspend fun get(key: String): String? = mutex.withLock { cached()[key] }
+    suspend fun get(key: String): String? = mutex.withLock { cachedRead()[key] }
 
     suspend fun put(key: String, value: String) = mutex.withLock {
-        val next = cached() + (key to value)
+        val next = cachedForWrite() + (key to value)
         writeAll(next)
         cache = next
     }
 
     suspend fun remove(key: String) = mutex.withLock {
-        val next = cached() - key
+        val next = cachedForWrite() - key
         writeAll(next)
         cache = next
     }
 
-    suspend fun keys(): Set<String> = mutex.withLock { cached().keys }
+    suspend fun keys(): Set<String> = mutex.withLock { cachedRead().keys }
 
     suspend fun clear() = mutex.withLock {
         writeAll(emptyMap())
         cache = emptyMap()
     }
 
-    private suspend fun cached(): Map<String, String> = cache ?: readAll().also { cache = it }
+    /** Returns cached values, or reads disk without poisoning [cache] when a transient Keystore error happens. */
+    private suspend fun cachedRead(): Map<String, String> = cache ?: when (val r = readAll()) {
+        is ReadResult.Ok -> r.values.also { cache = it }
+        ReadResult.Unreadable -> emptyMap()
+    }
 
-    private suspend fun readAll(): Map<String, String> = withContext(Dispatchers.IO) {
-        if (!file.exists()) return@withContext emptyMap()
+    /** Refuses to overwrite an existing unreadable store so a transient Keystore glitch cannot wipe credentials. */
+    private suspend fun cachedForWrite(): Map<String, String> = cache ?: when (val r = readAll()) {
+        is ReadResult.Ok -> r.values.also { cache = it }
+        ReadResult.Unreadable -> error("Secret store temporarily unreadable; refusing to overwrite")
+    }
+
+    private sealed interface ReadResult {
+        data class Ok(val values: Map<String, String>) : ReadResult
+        data object Unreadable : ReadResult
+    }
+
+    private suspend fun readAll(): ReadResult = withContext(Dispatchers.IO) {
+        if (!file.exists()) return@withContext ReadResult.Ok(emptyMap())
         val bytes = file.readBytes()
-        if (bytes.size <= IV_BYTES) return@withContext emptyMap()
+        if (bytes.size <= IV_BYTES) return@withContext ReadResult.Ok(emptyMap())
         val iv = bytes.copyOfRange(0, IV_BYTES)
         val body = bytes.copyOfRange(IV_BYTES, bytes.size)
-        val cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, iv)) }
-        val plain = try {
-            cipher.doFinal(body)
+        val resolvedKey = try {
+            key()
         } catch (e: Exception) {
-            Log.e(TAG, e) { "Secret store unreadable; treating as empty" }
-            return@withContext emptyMap()
+            Log.e(TAG, e) { "Secret store key unavailable; preserving existing ciphertext" }
+            return@withContext ReadResult.Unreadable
         }
-        json.decodeFromString(serializer, plain.decodeToString())
+        val plain = try {
+            Cipher.getInstance(TRANSFORM).apply {
+                init(Cipher.DECRYPT_MODE, resolvedKey, GCMParameterSpec(TAG_BITS, iv))
+            }.doFinal(body)
+        } catch (e: Exception) {
+            Log.e(TAG, e) { "Secret store unreadable; preserving existing file" }
+            return@withContext ReadResult.Unreadable
+        }
+        ReadResult.Ok(json.decodeFromString(serializer, plain.decodeToString()))
     }
 
     private suspend fun writeAll(values: Map<String, String>) = withContext(Dispatchers.IO) {
-        val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(IV_BYTES).also { random.nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, iv)) }
         val body = cipher.doFinal(json.encodeToString(serializer, values).encodeToByteArray())
         val tmp = File(file.parentFile, "${file.name}.tmp")
@@ -93,7 +117,22 @@ class SecretStore(context: Context, fileName: String = "secrets.bin") {
         }
     }
 
-    private fun key(): SecretKey = keystoreKey() ?: softwareKey()
+    private fun key(): SecretKey {
+        cachedKey?.let { return it }
+        val resolved = if (fallbackKeyFile.exists()) {
+            softwareKey()
+        } else {
+            keystoreKey() ?: if (!file.exists()) {
+                softwareKey()
+            } else {
+                // Existing ciphertext was encrypted under the Android Keystore key; never generate a fresh
+                // software key that cannot decrypt it and would wipe saved tokens on the next write.
+                error("Android Keystore unavailable while reading Keystore-encrypted secrets")
+            }
+        }
+        cachedKey = resolved
+        return resolved
+    }
 
     private fun keystoreKey(): SecretKey? = try {
         val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
@@ -116,7 +155,7 @@ class SecretStore(context: Context, fileName: String = "secrets.bin") {
         val bytes = if (fallbackKeyFile.exists()) {
             fallbackKeyFile.readBytes()
         } else {
-            ByteArray(KEY_BITS / 8).also { SecureRandom().nextBytes(it); fallbackKeyFile.writeBytes(it) }
+            ByteArray(KEY_BITS / 8).also { random.nextBytes(it); fallbackKeyFile.writeBytes(it) }
         }
         return SecretKeySpec(bytes, "AES")
     }

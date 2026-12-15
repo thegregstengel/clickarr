@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -106,10 +107,17 @@ class HolidaysViewModel @Inject constructor(
         }
     }
 
+    private var numberCheckJob: Job? = null
+
     fun changeNumber(delta: Int) {
         val s = _step.value as? Step.Pick ?: return
-        _step.value = s.copy(number = (s.number + delta).coerceIn(1, MAX_NUMBER))
-        viewModelScope.launch { (_step.value as? Step.Pick)?.let { _step.value = checkNumber(it) } }
+        val updated = s.copy(number = (s.number + delta).coerceIn(1, MAX_NUMBER))
+        _step.value = updated
+        numberCheckJob?.cancel()
+        numberCheckJob = viewModelScope.launch {
+            val checked = checkNumber(updated)
+            _step.update { cur -> if (cur is Step.Pick && cur.number == checked.number) checked else cur }
+        }
     }
 
     /** A regular channel on the number blocks it; another holiday's channel does not. */
@@ -130,12 +138,15 @@ class HolidaysViewModel @Inject constructor(
         _step.value = Step.Working(s.holiday)
         viewModelScope.launch {
             val existing = channels.value[s.holiday]
-            existing?.let { runCatching { repository.delete(it.id) } }
-            val number = s.number
-            val r = repository.create(
-                number, s.holiday.label, HolidaysOps.sourceFor(scan, s.mode, s.picked), OrderingMode.SHUFFLE, null,
-                ChannelIcon.Glyph(GLYPH.getValue(s.holiday)), null, s.holiday,
-            )
+            val source = HolidaysOps.sourceFor(scan, s.mode, s.picked)
+            val r = if (existing != null) {
+                repository.replaceSource(existing, s.number, source)
+            } else {
+                repository.create(
+                    s.number, s.holiday.label, source, OrderingMode.SHUFFLE, null,
+                    ChannelIcon.Glyph(GLYPH.getValue(s.holiday)), null, s.holiday,
+                )
+            }
             _step.value = when (r) {
                 is Outcome.Success -> Step.List
                 is Outcome.Failure -> Step.Failed(r.error.message)

@@ -27,7 +27,8 @@ class RollingLogFile(
     /** Appends one redacted entry and compacts the file when it grows past [maxBytes]. */
     fun append(entry: LogEntry) = synchronized(lock) {
         runCatching {
-            file.parentFile?.mkdirs()
+            val parent = file.parentFile
+            if (parent != null && !parent.exists()) parent.mkdirs()
             file.appendText(serialize(entry) + "\n", Charsets.UTF_8)
             if (file.length() > maxBytes) compactLocked()
         }
@@ -40,7 +41,18 @@ class RollingLogFile(
     }
 
     private fun compactLocked() {
-        val kept = file.readLines(Charsets.UTF_8).takeLast(maxEntries)
+        val lines = file.readLines(Charsets.UTF_8).takeLast(maxEntries)
+        // Enforce the byte ceiling as well as the entry ceiling so long lines cannot trigger compaction on every append.
+        var totalBytes = 0L
+        val keptReversed = ArrayList<String>(lines.size)
+        for (i in lines.lastIndex downTo 0) {
+            val line = lines[i]
+            val lineBytes = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
+            if (keptReversed.isNotEmpty() && totalBytes + lineBytes > maxBytes) break
+            keptReversed += line
+            totalBytes += lineBytes
+        }
+        val kept = keptReversed.asReversed()
         val tmp = File(file.parentFile, "${file.name}.tmp")
         tmp.writeText(kept.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
         if (!tmp.renameTo(file)) {

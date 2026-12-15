@@ -1,6 +1,5 @@
 package net.clickarr.feature.guide
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -68,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.tv.material3.Button
 import androidx.tv.material3.Text
@@ -245,21 +246,19 @@ private fun GuideBody(
             }
             NowLine(w, minutePx, scroll.value)
             pane.details?.let { (ch, a) ->
-                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.BottomEnd) {
-                    DetailsCard(
-                        channel = ch,
-                        airing = a,
-                        preview = pane.preview?.takeIf { it.ref == a.entry.ref },
-                        onTune = { actions.onTune(ch) },
-                        onClose = {
-                            actions.onDetails(null)
-                            val rowIndex = w.rows.indexOfFirst { it.channel.id == ch.id }
-                            if (rowIndex >= 0) {
-                                scope.launch { grid.focusRow(rowIndex, maxOf(a.start, w.from)) }
-                            }
-                        },
-                    )
-                }
+                DetailsCard(
+                    channel = ch,
+                    airing = a,
+                    preview = pane.preview?.takeIf { it.ref == a.entry.ref },
+                    onTune = { actions.onTune(ch) },
+                    onClose = {
+                        actions.onDetails(null)
+                        val rowIndex = w.rows.indexOfFirst { it.channel.id == ch.id }
+                        if (rowIndex >= 0) {
+                            scope.launch { grid.focusRow(rowIndex, maxOf(a.start, w.from)) }
+                        }
+                    },
+                )
             }
         }
     }
@@ -415,7 +414,7 @@ private fun GuideRow(
     val scroll = grid.scroll
     val focus = grid.focus
     focus.airings[rowIndex].let { it.clear(); it.addAll(row.airings) }
-    DisposableEffect(rowIndex) {
+    DisposableEffect(focus, rowIndex) {
         focus.markComposed(rowIndex, attached = true)
         onDispose { focus.markComposed(rowIndex, attached = false) }
     }
@@ -636,34 +635,49 @@ private fun DetailsCard(
     onClose: () -> Unit,
 ) {
     val tuneFocus = remember { FocusRequester() }
-    LaunchedEffect(airing) { runCatching { tuneFocus.requestFocus() } }
-    BackHandler(onBack = onClose)
-    Column(
-        Modifier
-            .width(560.dp)
-            .background(ClickarrColors.BgSurface.copy(alpha = 0.95f), RoundedCornerShape(ClickarrDimens.RadiusCard))
-            .padding(ClickarrDimens.CardPadding),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            "${channel.number}  ${channel.name.uppercase()}",
-            style = ClickarrTextStyles.LabelAllCaps,
-            color = ClickarrColors.TextSecondary,
-        )
-        Text(airing.entry.title, style = ClickarrTextStyles.ProgramTitle, maxLines = 2)
-        airing.entry.subtitle?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary) }
-        Text(
-            listOfNotNull(
-                "${timeOfDay(airing.start)} – ${timeOfDay(airing.end)}",
-                previewReleaseLabel(preview),
-                preview?.contentRating,
-            ).joinToString("  ·  "),
-            style = ClickarrTextStyles.Secondary,
-            color = ClickarrColors.TextSecondary,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onTune, modifier = Modifier.focusRequester(tuneFocus)) { Text("Tune to channel") }
-            Button(onClick = onClose) { Text("Close") }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        LaunchedEffect(airing) { runCatching { tuneFocus.requestFocus() } }
+        Box(
+            Modifier.fillMaxSize().background(ClickarrColors.BgBase.copy(alpha = 0.65f)).padding(ClickarrDimens.SafeArea),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .width(560.dp)
+                    .background(ClickarrColors.BgSurface.copy(alpha = 0.98f), RoundedCornerShape(ClickarrDimens.RadiusCard))
+                    .padding(ClickarrDimens.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "${channel.number}  ${channel.name.uppercase()}",
+                    style = ClickarrTextStyles.LabelAllCaps,
+                    color = ClickarrColors.TextSecondary,
+                )
+                Text(airing.entry.title, style = ClickarrTextStyles.ProgramTitle, maxLines = 2)
+                airing.entry.subtitle?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary) }
+                Text(
+                    listOfNotNull(
+                        "${timeOfDay(airing.start)} – ${timeOfDay(airing.end)}",
+                        previewReleaseLabel(preview),
+                        preview?.contentRating,
+                    ).joinToString("  ·  "),
+                    style = ClickarrTextStyles.Secondary,
+                    color = ClickarrColors.TextSecondary,
+                )
+                preview?.summary?.takeIf { it.isNotBlank() }?.let { summary ->
+                    Text(
+                        summary,
+                        style = ClickarrTextStyles.Caption,
+                        color = ClickarrColors.TextSecondary,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = onTune, modifier = Modifier.focusRequester(tuneFocus)) { Text("Tune to channel") }
+                    Button(onClick = onClose) { Text("Close") }
+                }
+            }
         }
     }
 }

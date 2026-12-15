@@ -71,27 +71,30 @@ fun PlaybackVideoLayer(
     insetBounds: Rect?,
     modifier: Modifier = Modifier,
 ) {
-    if (mode != VideoHostMode.HIDDEN) {
+    if (mode == VideoHostMode.FULLSCREEN) {
         val frameRateMatch by viewModel.frameRateMatch.collectAsState()
         val videoFrameRate by viewModel.engine.videoFrameRate.collectAsState()
         MatchDisplayRefreshRate(frameRateMatch, videoFrameRate)
     }
     HostLifecycle(viewModel, mode)
     NavPauseEffect(viewModel, mode)
+    val tune by viewModel.tune.collectAsState()
     val inset = insetBounds.takeIf { mode == VideoHostMode.INSET }
     val surfaceModifier = when {
         mode == VideoHostMode.FULLSCREEN -> Modifier.fillMaxSize()
         inset != null -> insetModifier(inset)
         else -> Modifier.size(0.dp)
     }
+    val keepScreenOn = mode != VideoHostMode.HIDDEN &&
+        (tune.status == TuneStatus.Playing || tune.status == TuneStatus.Loading || tune.status == TuneStatus.Filler)
     Box(modifier.fillMaxSize().focusProperties { canFocus = false }) {
         PlayerVideoSurface(
             engine = viewModel.engine,
             showSubtitles = mode == VideoHostMode.FULLSCREEN,
+            keepScreenOn = keepScreenOn,
             modifier = surfaceModifier,
         )
         if (inset != null) {
-            val tune by viewModel.tune.collectAsState()
             Box(insetModifier(inset)) {
                 InsetStatusOverlay(tune, Modifier.fillMaxSize())
             }
@@ -152,6 +155,7 @@ private fun HostLifecycle(viewModel: PlayerViewModel, mode: VideoHostMode) {
 @Composable
 private fun NavPauseEffect(viewModel: PlayerViewModel, mode: VideoHostMode) {
     var pausedByNav by remember { mutableStateOf(false) }
+    var wasBehindLive by remember { mutableStateOf(false) }
     val attached = remember { booleanArrayOf(false) }
     LaunchedEffect(mode) {
         val tune = viewModel.tune.value
@@ -159,12 +163,14 @@ private fun NavPauseEffect(viewModel: PlayerViewModel, mode: VideoHostMode) {
         attached[0] = true
         when (navPlaybackAction(mode, tune.status, tune.channel != null, pausedByNav, allowRetune)) {
             NavPlayback.PAUSE -> {
+                wasBehindLive = tune.behindLive
                 viewModel.onPause()
                 pausedByNav = tune.status != TuneStatus.Filler
             }
             NavPlayback.RESUME -> {
-                viewModel.transport(TransportAction.PLAY)
                 pausedByNav = false
+                // Leaving to Settings while live should return live instead of dropping into "Behind live".
+                if (!wasBehindLive) viewModel.onResume() else viewModel.transport(TransportAction.PLAY)
             }
             NavPlayback.RETUNE -> {
                 pausedByNav = false

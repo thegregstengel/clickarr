@@ -37,7 +37,12 @@ import okhttp3.OkHttpClient
  * player screen so codecs are not re-initialized on every channel change (proposal 10.1).
  */
 @OptIn(UnstableApi::class)
-class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: String) : PlayerEngine {
+class Media3PlayerEngine(
+    context: Context,
+    okHttp: OkHttpClient,
+    userAgent: String,
+    handleAudioFocus: Boolean = true,
+) : PlayerEngine {
     // Never follow redirects on media, subtitle, or theme URLs because server tokens may travel in query parameters.
     private val safeHttp = okHttp.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val dataSourceFactory = OkHttpDataSource.Factory(safeHttp).setUserAgent(userAgent)
@@ -49,7 +54,7 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                 .build(),
-            /* handleAudioFocus= */ true,
+            handleAudioFocus,
         )
         .build()
 
@@ -62,16 +67,23 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
     private val _videoFrameRate = MutableStateFlow<Float?>(null)
     val videoFrameRate: StateFlow<Float?> = _videoFrameRate.asStateFlow()
 
+    override var currentLoadId: Long = 0L
+        private set
+
     init {
         player.addListener(
             object : Player.Listener {
                 override fun onRenderedFirstFrame() {
+                    val loadId = activeMediaLoadId() ?: return
                     updateVideoFrameRate(player.currentTracks)
-                    _events.tryEmit(PlayerEvent.FirstFrame)
+                    _events.tryEmit(PlayerEvent.Tagged(loadId, PlayerEvent.FirstFrame))
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED) _events.tryEmit(PlayerEvent.Ended)
+                    if (playbackState == Player.STATE_ENDED) {
+                        val loadId = activeMediaLoadId() ?: return
+                        _events.tryEmit(PlayerEvent.Tagged(loadId, PlayerEvent.Ended))
+                    }
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
@@ -80,17 +92,31 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    val loadId = activeMediaLoadId() ?: currentLoadId
                     // The status and path say which side failed (a 404 on a segment is a transcode the server ended).
                     val http = generateSequence<Throwable>(error) { it.cause }
                         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                     val detail = http?.let { " HTTP ${it.responseCode} on ${it.dataSpec.uri.path}" }.orEmpty()
                     Log.w(TAG, error) { "ExoPlayer error ${error.errorCodeName}$detail" }
                     val recoverable = error.errorCode in IO_ERRORS || error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
-                    _events.tryEmit(PlayerEvent.Error(error.errorCodeName, recoverable = recoverable))
+                    val decodeFallback = error.errorCode in DECODE_OR_PARSE_ERRORS && loaded is PlaybackSource.DirectPlay
+                    _events.tryEmit(
+                        PlayerEvent.Tagged(
+                            loadId,
+                            PlayerEvent.Error(
+                                error.errorCodeName,
+                                recoverable = recoverable,
+                                fallbackToTranscode = decodeFallback,
+                            ),
+                        ),
+                    )
                 }
             },
         )
     }
+
+    private fun activeMediaLoadId(): Long? = (player.currentMediaItem?.localConfiguration?.tag as? Long)
+        ?.takeIf { it == currentLoadId }
 
     private data class SubtitlePick(val trackId: String, val language: String?, val embeddedIndex: Int?)
 
@@ -100,11 +126,13 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
     private var chosenSubtitle: SubtitlePick? = null
 
     override fun load(source: PlaybackSource) {
+        val loadId = ++currentLoadId
         dataSourceFactory.setDefaultRequestProperties(source.headers)
         loaded = source
         sidecarIds = (source as? PlaybackSource.DirectPlay)?.subtitles?.mapNotNull { it.id }?.toSet().orEmpty()
         val item = MediaItem.Builder()
             .setUri(source.url)
+            .setTag(loadId)
             .apply {
                 when (source) {
                     is PlaybackSource.Hls -> setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -139,6 +167,8 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
     }
 
     override fun stop() {
+        currentLoadId++
+        loaded = null
         _videoFrameRate.value = null
         player.stop()
         player.clearMediaItems()
@@ -318,5 +348,7 @@ class Media3PlayerEngine(context: Context, okHttp: OkHttpClient, userAgent: Stri
         private const val TAG = "Media3"
         /** Media3's input and output codes (network, HTTP status, missing segment); worth reconnecting for. */
         private val IO_ERRORS = 2000..2999
+        /** Media3's parsing (3000..3999) and decoding (4000..4999) codes; trigger Direct Play -> transcode fallback. */
+        private val DECODE_OR_PARSE_ERRORS = 3000..4999
     }
 }

@@ -94,9 +94,14 @@ class PlexProvider(
 
     override suspend fun items(refs: List<MediaRef>): Outcome<List<MediaItem>> {
         if (refs.isEmpty()) return Outcome.Success(emptyList())
-        val keys = refs.joinToString(",") { it.id.value }
-        return http.get(url("/library/metadata/$keys"), PlexResponse.serializer()).map { r ->
-            val byKey = r.container.metadata.mapNotNull { m -> map.item(m)?.let { it.ref to it } }.toMap()
+        val chunks = refs.map { it.id.value }.distinct().chunked(IDS_PER_REQUEST)
+        return collectAll(chunks) { chunk ->
+            val keys = chunk.joinToString(",")
+            http.get(url("/library/metadata/$keys"), PlexResponse.serializer()).map { r ->
+                r.container.metadata.mapNotNull(map::item)
+            }
+        }.map { found ->
+            val byKey = found.associateBy { it.ref }
             refs.mapNotNull { byKey[it] }
         }
     }
@@ -302,3 +307,4 @@ internal fun plexSidecars(streams: List<PlexStream>, urlFor: (String) -> String)
 
 private const val TAG = "Plex"
 private const val AUDIO_STREAM = 2
+private const val IDS_PER_REQUEST = 100

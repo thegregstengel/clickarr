@@ -84,10 +84,10 @@ internal fun jellyfinDecide(input: JellyfinDecideInput, wire: JellyfinPlayWire):
  */
 internal fun jellyfinHlsDelivery(transcodeUrl: String, burningSubtitles: Boolean): StreamDelivery {
     if (burningSubtitles) return StreamDelivery.TRANSCODE
-    if (Regex("[?&]VideoCodec=copy(?:&|$)", RegexOption.IGNORE_CASE).containsMatchIn(transcodeUrl)) {
+    if (VIDEO_COPY_REGEX.containsMatchIn(transcodeUrl)) {
         return StreamDelivery.REMUX
     }
-    val reasons = Regex("[?&]TranscodeReasons=([^&]*)").find(transcodeUrl)?.groupValues?.get(1)
+    val reasons = TRANSCODE_REASONS_REGEX.find(transcodeUrl)?.groupValues?.get(1)
         ?.split(",", "%2C")
         ?.map { it.trim() }
         ?.filter { it.isNotEmpty() }
@@ -176,7 +176,7 @@ internal fun jellyfinAudioPick(source: JfMediaSource, choice: PlaybackChoice?): 
 }
 
 internal fun jellyfinHlsUrl(base: String, transcode: String, burn: JfStream?, audioPick: String?): HttpUrl =
-    (base.trimEnd('/') + transcode).toHttpUrl().newBuilder()
+    jellyfinResolvePath(base, transcode).newBuilder()
         .removeAllQueryParameters("SubtitleStreamIndex").removeAllQueryParameters("SubtitleMethod")
         .removeAllQueryParameters("AudioStreamIndex")
         .apply {
@@ -191,12 +191,30 @@ internal fun jellyfinSidecars(source: JfMediaSource, base: String, token: String
     source.streams.mapNotNull { s ->
         val delivery = s.deliveryUrl?.takeIf { s.type == "Subtitle" && s.deliveryMethod == "External" } ?: return@mapNotNull null
         val mime = JellyfinProfile.mimeType(s.codec) ?: return@mapNotNull null
-        val withKey = (base.trimEnd('/') + delivery).toHttpUrl().newBuilder()
+        val withKey = jellyfinResolvePath(base, delivery).newBuilder()
             .apply { if (!jellyfinUrlHasKey(delivery)) addQueryParameter("ApiKey", token) }.build()
         Subtitle(withKey.toString(), mime, s.language, s.displayTitle, id = s.index.toString(), forced = s.isForced)
     }
 
-private fun jellyfinUrlHasKey(path: String): Boolean =
-    Regex("[?&](ApiKey|api_key)=", RegexOption.IGNORE_CASE).containsMatchIn(path)
+/** Joins [base] and a server-returned relative [path] without duplicating a reverse-proxy base subpath. */
+internal fun jellyfinResolvePath(base: String, path: String): HttpUrl {
+    if (path.startsWith("http://", ignoreCase = true) || path.startsWith("https://", ignoreCase = true)) {
+        return path.toHttpUrl()
+    }
+    val baseUrl = base.toHttpUrl()
+    val basePath = baseUrl.encodedPath.trimEnd('/')
+    val normalized = if (path.startsWith('/')) path else "/$path"
+    if (basePath.isNotEmpty() && (normalized == basePath || normalized.startsWith("$basePath/"))) {
+        val origin = baseUrl.newBuilder().encodedPath("/").query(null).fragment(null).build()
+        return checkNotNull(origin.resolve(normalized)) { "Invalid Jellyfin path: $path" }
+    }
+    return (base.trimEnd('/') + normalized).toHttpUrl()
+}
 
+private fun jellyfinUrlHasKey(path: String): Boolean =
+    API_KEY_REGEX.containsMatchIn(path)
+
+private val VIDEO_COPY_REGEX = Regex("[?&]VideoCodec=copy(?:&|$)", RegexOption.IGNORE_CASE)
+private val TRANSCODE_REASONS_REGEX = Regex("[?&]TranscodeReasons=([^&]*)")
+private val API_KEY_REGEX = Regex("[?&](ApiKey|api_key)=", RegexOption.IGNORE_CASE)
 private const val TAG = "Jellyfin"

@@ -276,4 +276,20 @@ class JellyfinProviderContractTest : MediaProviderContractTest() {
             burningSubtitles = false,
         ) shouldBe net.clickarr.provider.api.StreamDelivery.REMUX
     }
+
+    @Test
+    fun `jellyfinResolvePath does not duplicate reverse-proxy subpath`() {
+        jellyfinResolvePath(
+            "https://media.example.com/jellyfin",
+            "/jellyfin/videos/1/master.m3u8?api_key=abc",
+        ).toString() shouldBe "https://media.example.com/jellyfin/videos/1/master.m3u8?api_key=abc"
+        jellyfinResolvePath(
+            "https://media.example.com/jellyfin/",
+            "/videos/1/master.m3u8?api_key=abc",
+        ).toString() shouldBe "https://media.example.com/jellyfin/videos/1/master.m3u8?api_key=abc"
+        jellyfinResolvePath(
+            "http://192.168.1.10:8096",
+            "/videos/1/master.m3u8",
+        ).toString() shouldBe "http://192.168.1.10:8096/videos/1/master.m3u8"
+    }
 }

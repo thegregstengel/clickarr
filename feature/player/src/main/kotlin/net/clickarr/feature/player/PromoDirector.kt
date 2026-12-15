@@ -105,7 +105,7 @@ class PromoDirector(private val context: Context, private val deps: PlayerDeps, 
     }
 
     private fun playTheme(url: String, offset: Duration) {
-        val engine = theme ?: Media3PlayerEngine(context, deps.okHttp, "Clickarr").also { theme = it }
+        val engine = theme ?: Media3PlayerEngine(context, deps.okHttp, "Clickarr", handleAudioFocus = false).also { theme = it }
         engine.setVolume(THEME_VOLUME)
         engine.load(PlaybackSource.DirectPlay(url, emptyMap(), offset, mimeType = null))
         engine.play()

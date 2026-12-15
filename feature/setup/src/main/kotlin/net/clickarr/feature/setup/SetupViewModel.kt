@@ -9,7 +9,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.clickarr.core.common.Log
 import net.clickarr.core.common.Outcome
@@ -43,8 +42,15 @@ class SetupViewModel @Inject constructor(
         data class JellyfinPassword(val baseUrl: String) : Step
         data class Done(val serverName: String) : Step
 
-        /** [jellyfinUrl] set means "Try again" goes back to the Jellyfin address rather than plex.tv. */
-        data class Failed(val message: String, val retryable: Boolean = true, val jellyfinUrl: String? = null) : Step
+        enum class RetryTarget { PLEX_LINK, MANUAL, JELLYFIN }
+
+        /** [retryTarget] decides where "Try again" returns; [jellyfinUrl] preserves typed Jellyfin address. */
+        data class Failed(
+            val message: String,
+            val retryable: Boolean = true,
+            val retryTarget: RetryTarget = RetryTarget.PLEX_LINK,
+            val jellyfinUrl: String? = null,
+        ) : Step
     }
 
     private val _step = MutableStateFlow<Step>(Step.Welcome)
@@ -121,7 +127,7 @@ class SetupViewModel @Inject constructor(
             val url = baseUrl.trim()
             _step.value = when (val r = connector.connect(url, listOf(url), PlexProviderFactory.credentials(token.trim()))) {
                 is Outcome.Success -> Step.Done(r.value.server.name)
-                is Outcome.Failure -> Step.Failed(r.error.message)
+                is Outcome.Failure -> Step.Failed(r.error.message, retryTarget = Step.RetryTarget.MANUAL)
             }
         }
     }
@@ -131,10 +137,27 @@ class SetupViewModel @Inject constructor(
         _step.value = Step.Welcome
     }
 
+    /** Steps back one screen within Setup without losing typed Jellyfin address. */
+    fun back() {
+        polling?.cancel()
+        _step.value = when (val s = _step.value) {
+            is Step.JellyfinSignIn -> Step.JellyfinAddress(s.baseUrl)
+            is Step.JellyfinQuickConnect -> Step.JellyfinSignIn(s.baseUrl, quickConnect = true)
+            is Step.JellyfinPassword -> Step.JellyfinSignIn(s.baseUrl, quickConnect = lastQuickConnect)
+            else -> Step.Welcome
+        }
+    }
+
+    private var lastQuickConnect: Boolean = false
+
     /** "Try again" on the failure card: back to wherever the failed attempt started. */
     fun retry() {
         val failed = _step.value as? Step.Failed
-        if (failed?.jellyfinUrl != null) startJellyfin(failed.jellyfinUrl) else startPlexLink()
+        when (failed?.retryTarget) {
+            Step.RetryTarget.MANUAL -> startManual()
+            Step.RetryTarget.JELLYFIN -> startJellyfin(failed.jellyfinUrl.orEmpty())
+            else -> startPlexLink()
+        }
     }
 
     fun startJellyfin(typed: String = "") {
@@ -146,14 +169,25 @@ class SetupViewModel @Inject constructor(
     fun jellyfinAddress(typed: String) {
         val base = JellyfinAuth.normalize(typed)
         if (base == null) {
-            _step.value = Step.Failed("That does not look like a server address.", jellyfinUrl = typed)
+            _step.value = Step.Failed(
+                "That does not look like a server address.",
+                retryTarget = Step.RetryTarget.JELLYFIN,
+                jellyfinUrl = typed,
+            )
             return
         }
         viewModelScope.launch {
             _step.value = Step.Connecting(base)
             _step.value = when (val r = jellyfin.quickConnectEnabled(base)) {
-                is Outcome.Success -> Step.JellyfinSignIn(base, quickConnect = r.value)
-                is Outcome.Failure -> Step.Failed("No Jellyfin server answered at $base. ${r.error.message}", jellyfinUrl = typed)
+                is Outcome.Success -> {
+                    lastQuickConnect = r.value
+                    Step.JellyfinSignIn(base, quickConnect = r.value)
+                }
+                is Outcome.Failure -> Step.Failed(
+                    "No Jellyfin server answered at $base. ${r.error.message}",
+                    retryTarget = Step.RetryTarget.JELLYFIN,
+                    jellyfinUrl = typed,
+                )
             }
         }
     }
@@ -164,7 +198,11 @@ class SetupViewModel @Inject constructor(
             val request = when (val r = jellyfin.startQuickConnect(base)) {
                 is Outcome.Success -> r.value
                 is Outcome.Failure -> {
-                    _step.value = Step.Failed("Quick Connect did not start: ${r.error.message}", jellyfinUrl = base)
+                    _step.value = Step.Failed(
+                        "Quick Connect did not start: ${r.error.message}",
+                        retryTarget = Step.RetryTarget.JELLYFIN,
+                        jellyfinUrl = base,
+                    )
                     return@launch
                 }
             }
@@ -175,12 +213,20 @@ class SetupViewModel @Inject constructor(
                 if (approved is Outcome.Success && approved.value) {
                     when (val signIn = jellyfin.finishQuickConnect(base, request)) {
                         is Outcome.Success -> connectJellyfin(base, signIn.value.credentials)
-                        is Outcome.Failure -> _step.value = Step.Failed(JellyfinAuth.explain(signIn.error), jellyfinUrl = base)
+                        is Outcome.Failure -> _step.value = Step.Failed(
+                            JellyfinAuth.explain(signIn.error),
+                            retryTarget = Step.RetryTarget.JELLYFIN,
+                            jellyfinUrl = base,
+                        )
                     }
                     return@launch
                 }
             }
-            _step.value = Step.Failed("The code expired before it was approved.", jellyfinUrl = base)
+            _step.value = Step.Failed(
+                "The code expired before it was approved.",
+                retryTarget = Step.RetryTarget.JELLYFIN,
+                jellyfinUrl = base,
+            )
         }
     }
 
@@ -194,7 +240,11 @@ class SetupViewModel @Inject constructor(
             _step.value = Step.Connecting(base)
             when (val r = jellyfin.password(base, user.trim(), password)) {
                 is Outcome.Success -> connectJellyfin(base, r.value.credentials)
-                is Outcome.Failure -> _step.value = Step.Failed(JellyfinAuth.explain(r.error), jellyfinUrl = base)
+                is Outcome.Failure -> _step.value = Step.Failed(
+                    JellyfinAuth.explain(r.error),
+                    retryTarget = Step.RetryTarget.JELLYFIN,
+                    jellyfinUrl = base,
+                )
             }
         }
     }
@@ -203,7 +253,11 @@ class SetupViewModel @Inject constructor(
         _step.value = Step.Connecting(base)
         _step.value = when (val r = connector.connect(base, listOf(base), credentials)) {
             is Outcome.Success -> Step.Done(r.value.server.name)
-            is Outcome.Failure -> Step.Failed(r.error.message, jellyfinUrl = base)
+            is Outcome.Failure -> Step.Failed(
+                r.error.message,
+                retryTarget = Step.RetryTarget.JELLYFIN,
+                jellyfinUrl = base,
+            )
         }
     }
 

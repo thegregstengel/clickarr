@@ -40,10 +40,11 @@ import net.clickarr.ui.design.ClickarrTextStyles
 internal fun LockGate(lock: LockController, park: FocusPark, firstKey: FocusRequester = remember { FocusRequester() }) {
     val entry by lock.entry.collectAsState()
     val message by lock.message.collectAsState()
+    val messageNonce by lock.messageNonce.collectAsState()
     // The gate does not take focus when it appears. Tabs follow focus, so the viewer is usually still on the
     // settings cog with OK about to be pressed; focusing a key now would turn that OK into a digit. Down enters
-    // the pad. After a wrong code, focus is parked and comes back to the keys.
-    LaunchedEffect(message) { if (message != null) runCatching { firstKey.requestFocus() } }
+    // the pad. After a wrong code, focus is parked and comes back to the keys (keyed on nonce so repeat errors recover).
+    LaunchedEffect(messageNonce) { if (messageNonce > 0) runCatching { firstKey.requestFocus() } }
     val sawDown = remember { booleanArrayOf(false) }
     Column(
         Modifier

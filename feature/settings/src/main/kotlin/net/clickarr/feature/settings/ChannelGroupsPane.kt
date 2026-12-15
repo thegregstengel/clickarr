@@ -335,8 +335,8 @@ private fun ChannelCheck(channel: Channel, checked: Boolean, onToggle: () -> Uni
 /** Confirm before removing a group. Back or Cancel leaves it. Matches the Settings delete dialog. */
 @Composable
 private fun DeleteGroupDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    val confirmFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { confirmFocus.requestFocus() } }
+    val cancelFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
             Modifier.fillMaxSize().background(ClickarrColors.BgBase.copy(alpha = SCRIM_ALPHA)),
@@ -352,10 +352,8 @@ private fun DeleteGroupDialog(name: String, onConfirm: () -> Unit, onDismiss: ()
             ) {
                 Text("Delete $name?", style = ClickarrTextStyles.RowTitle)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = onConfirm, modifier = Modifier.focusRequester(confirmFocus)) {
-                        Text("Delete group")
-                    }
-                    Button(onClick = onDismiss) { Text("Cancel") }
+                    Button(onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
+                    Button(onClick = onConfirm) { Text("Delete group") }
                 }
             }
         }

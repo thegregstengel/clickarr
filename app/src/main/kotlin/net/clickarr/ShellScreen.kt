@@ -128,7 +128,7 @@ fun ShellScreen(
             focus = shellFocus,
             onFocusTab = ::select,
             onSelectTab = { tab ->
-                switched = switched || tab.key != tabKey
+                switched = if (tab == ShellTab.Settings) false else (switched || tab.key != tabKey)
                 tabKey = tab.key
             },
             now = viewModel::now,
@@ -161,9 +161,9 @@ private fun ShellPage(
             focus = SettingsFocus(
                 entry = focus.settingsEntry,
                 exit = focus.settingsTab,
-                // Claim the left rail (or Custom channel) when Settings is shown, including return from
-                // a nested editor. Skip while LockGate is up so OK on the cog is not eaten as a digit.
-                take = true,
+                // Claim the left rail when Settings is opened directly or returned to from a nested editor,
+                // but stay on the top-bar cog when merely arrowing right across the tab strip.
+                take = !switched,
             ),
             actions = SettingsActions(
                 onDisconnected = callbacks.onDisconnected,

@@ -31,6 +31,7 @@ class WatchReporter(
     private val scope: CoroutineScope,
     private val mode: () -> Mode,
     private val interval: Duration = 10.seconds,
+    private val positionProvider: () -> Duration? = { engine.position() },
 ) {
     enum class Mode { OFF, WATCHED, PROGRESS }
 
@@ -74,7 +75,7 @@ class WatchReporter(
 
     private suspend fun tick() {
         val s = sitting ?: return
-        val position = engine.position() ?: return
+        val position = positionProvider() ?: return
         s.last?.let { last ->
             val delta = position - last
             // Only time that passed at playback speed counts; a seek or a reload is not watching.

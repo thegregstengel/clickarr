@@ -39,7 +39,7 @@ class RollingLogFileTest {
     fun `skips malformed lines and compacts when file exceeds byte budget`(@TempDir dir: File) {
         val file = File(dir, "clickarr-diagnostics.log")
         file.writeText("corrupt line without tabs\nnot-a-number\tINFO\tTag\tmsg\n", Charsets.UTF_8)
-        val store = RollingLogFile(file, maxEntries = 5, maxBytes = 200L)
+        val store = RollingLogFile(file, maxEntries = 5, maxBytes = 400L)
         val base = Instant.parse("2026-12-07T18:00:00Z")
 
         repeat(20) { i ->
@@ -51,5 +51,22 @@ class RollingLogFileTest {
         loaded shouldHaveSize 5
         loaded.first().message shouldContain "entry number 15"
         loaded.last().message shouldContain "entry number 19"
+        (file.length() <= 400L) shouldBe true
+    }
+
+    @Test
+    fun `compaction trims to byte ceiling even when fewer than maxEntries lines exceed maxBytes`(@TempDir dir: File) {
+        val file = File(dir, "clickarr-diagnostics.log")
+        val store = RollingLogFile(file, maxEntries = 100, maxBytes = 220L)
+        val base = Instant.parse("2026-12-07T18:00:00Z")
+
+        repeat(10) { i ->
+            val at = Instant.fromEpochMilliseconds(base.toEpochMilliseconds() + i * 1_000L)
+            store.append(LogEntry(i.toLong(), at, Log.Level.INFO, "Tune", "long line $i " + "x".repeat(60)))
+        }
+
+        (file.length() <= 220L) shouldBe true
+        val loaded = store.load()
+        loaded.last().message shouldContain "long line 9"
     }
 }

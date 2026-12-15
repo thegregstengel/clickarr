@@ -121,6 +121,7 @@ class PlayerViewModel @Inject constructor(
         engine = engine,
         scope = viewModelScope,
         mode = { watchMode.value },
+        positionProvider = { controller.currentPosition() },
     )
 
     /** Settings, Playback, Between programs: the "Coming up next" promo, or the plain countdown card. */
@@ -161,7 +162,7 @@ class PlayerViewModel @Inject constructor(
         reporter.start(controller.state)
         viewModelScope.launch { captions.collect { on -> engine.setCaptions(on, captionLanguage) } }
         viewModelScope.launch {
-            frameRateMatch.collect { mode -> engine.setFrameRateMatching(mode != DevicePrefs.FRAME_RATE_OFF) }
+            frameRateMatch.collect { mode -> engine.setFrameRateMatching(mode == DevicePrefs.FRAME_RATE_SEAMLESS) }
         }
     }
 
