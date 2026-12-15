@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.requestFocus
@@ -139,8 +140,11 @@ class FirstRunFlowTest : TvFlow() {
         waitForText("Sleep timer")
         shot("10b-settings-playback")
         click("Diagnostics")
-        waitForText("scheduler version")
+        waitForText("View in browser")
         shot("11-settings-diagnostics")
+        compose.onNodeWithTag("diagnostics.tabs").performScrollToNode(hasText("System & channels"))
+        click("System & channels")
+        waitForText("scheduler version")
         click("About")
         waitForText("MIT licensed")
         shot("12-settings-about")

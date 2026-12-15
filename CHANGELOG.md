@@ -5,12 +5,14 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ## [Unreleased]
 
+## 2026.12.15
+
 ### Added
 
-- **Channel groups and mood views (#41)**: create named channel groups under Settings, Channels to filter the guide from the top bar, synced across your household without duplicating channels or numbers.
+- **Channel groups and mood views (#41)**: create named channel groups under Settings, Channels to filter the guide from the top bar, synced across your household without duplicating channels or numbers. Database schema 7 preserves all existing data on upgrade.
 - Settings, Diagnostics: rebuilt the Diagnostics screen with D-pad scrollable logs (newest first, with timestamps and root-cause exception details), category filters (**All**, **Warnings & errors**, **Playback**, **Sync**), inline text search, a separate **System & channels** tab, persistent rolling log storage across restarts, and an opt-in **View in browser** temporary local web viewer to search, copy, or download redacted diagnostics from a phone or computer on the same network.
 - Player: added pause, resume, and **Jump to Live**. Pause holds the current program, including when that hold slips behind the live schedule. Jump to Live tunes the channel back to the schedule (#16).
-- Guide: the channel that is playing stays on screen in a 16:9 inset above the grid while you browse the Guide or Favorites. Choosing the current channel returns to full screen without tuning again. Choosing another channel tunes that channel and opens full screen (#21).
+- Guide: the channel that is playing stays on screen in a 16:9 inset above the grid while you browse the Guide, Favorites, or any channel group. Choosing the current channel returns to full screen without tuning again. Choosing another channel tunes that channel and opens full screen (#21).
 - Custom channel Library picker: added a **Years** range and **Exclude** collections, so a library channel can keep a release-year window and leave selected collections out of the schedule (#50).
 - Custom channel and Suggest channels: added **Recently Added**, which follows the latest movies and episodes. A channel that uses only that source updates on its own, and Edit Selections stays hidden (#42).
 - Custom channel: Collections and Playlists can be selected in bulk while creating channels. One selection still opens the channel form. Two or more create a channel each, then show what was saved and what failed. The library picker can also select every visible title or clear the selection (#36).
@@ -28,6 +30,7 @@ second release the same day); the household protocol, scheduler, and database ca
 ### Fixed
 
 - Plex transcode captions: disabled `directStream` whenever burning subtitles so audio-only movie transcodes actually composite captions into the video stream, and stopped Plex-selected forced subtitle tracks from shadowing full subtitle tracks (#39).
+- Reliability and hardening across household sync, playback, guide, and editor: bounded coordinator request reads and TLS handshake timeouts, full remote/Drive state validation, non-redirecting Media3 HTTP client, pending lineup cutover checks at program boundaries, scoped Audio & video track choices per airing, release-channel update URL fix, Custom channel editor focus and duplicate-fetch fixes, and synchronized scheduler cache access (#51).
 
 ## 2026.11.5
 

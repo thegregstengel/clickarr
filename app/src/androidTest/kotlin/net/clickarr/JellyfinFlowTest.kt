@@ -61,6 +61,8 @@ class JellyfinFlowTest : TvFlow() {
         click("Collections")
         waitForText("Which collection?")
         click("The Lord of the Rings")
+        waitForText("Continue")
+        click("Continue")
         waitForText("Channel number")
         reach("Create channel")
         click("Create channel")

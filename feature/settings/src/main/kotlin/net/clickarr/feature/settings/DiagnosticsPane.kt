@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,7 +120,10 @@ private fun FilterChipsRow(
     onSelectFilter: (LogFilter) -> Unit,
     onSelectSystem: () -> Unit,
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(
+        modifier = Modifier.testTag("diagnostics.tabs"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         items(LogFilter.entries, key = { it.name }) { filter ->
             val selected = state.tab == DiagnosticsViewModel.Tab.LOGS && state.filter == filter
             DiagChip(
