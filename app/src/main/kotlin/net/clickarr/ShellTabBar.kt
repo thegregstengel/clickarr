@@ -3,7 +3,6 @@ package net.clickarr
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -45,7 +44,6 @@ import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrLogoHorizontal
 import net.clickarr.ui.design.ClickarrTextStyles
-import net.clickarr.ui.design.LocalClickarrPalette
 import net.clickarr.ui.design.R as DesignR
 import net.clickarr.ui.design.clickarrFocusable
 
@@ -170,7 +168,6 @@ internal fun ShellTopRow(
     focus: ShellFocus,
     onFocusTab: (ShellTab) -> Unit,
     onSelectTab: (ShellTab) -> Unit,
-    onOpenPrevue: () -> Unit,
     now: () -> Instant,
 ) {
     val onSettings = tabKey == ShellTab.Settings.key
@@ -194,7 +191,6 @@ internal fun ShellTopRow(
                     modifier = Modifier.focusRequester(focus.pill(tab.key)),
                 )
             }
-            PrevueTabChip(onSelect = onOpenPrevue)
         }
         ShellClock(now)
         ShellTabPill(
@@ -256,34 +252,5 @@ private fun ShellTabPill(
         } else {
             Text(tab.label, style = ClickarrTextStyles.ScreenTitle, color = color, maxLines = 1, softWrap = false)
         }
-    }
-}
-
-/** Channel 0 Prevue launcher chip; activates only on OK/Enter so arrowing across the bar stays smooth. */
-@Composable
-private fun PrevueTabChip(onSelect: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val palette = LocalClickarrPalette.current
-    val textColor = if (focused) palette.onAccent else ClickarrColors.TextSecondary
-    Box(
-        Modifier
-            .testTag("shell.prevue")
-            .semantics(mergeDescendants = true) {}
-            .clickarrFocusable(
-                interaction,
-                radius = ClickarrDimens.RadiusCell,
-                idleColor = ClickarrColors.BgSurface.copy(alpha = 0.65f),
-            )
-            .onKeyEvent { event ->
-                val select = event.type == KeyEventType.KeyUp && (event.key == Key.DirectionCenter || event.key == Key.Enter)
-                if (select) onSelect()
-                select
-            }
-            .focusable(interactionSource = interaction)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("Ch. 0 Prevue", style = ClickarrTextStyles.ScreenTitle, color = textColor, maxLines = 1, softWrap = false)
     }
 }

@@ -64,7 +64,7 @@ internal fun PendingGuideTune(viewModel: PlayerViewModel, channelId: ChannelId?,
 
 /**
  * One [PlayerVideoSurface] for the whole activity. Full screen, the guide well, or attached at zero size.
- * Moving between the player and the guide does not detach the texture or stop the session.
+ * Moving between the player and the guide hands off the target view without stopping the session.
  */
 @Composable
 fun PlaybackVideoLayer(
@@ -97,6 +97,7 @@ fun PlaybackVideoLayer(
             engine = viewModel.engine,
             showSubtitles = mode == VideoHostMode.FULLSCREEN,
             keepScreenOn = keepScreenOn,
+            useTextureView = mode != VideoHostMode.FULLSCREEN,
             modifier = surfaceModifier,
         )
         if (inset != null) {

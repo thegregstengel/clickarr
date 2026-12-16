@@ -132,7 +132,6 @@ private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
                             nav.navigate(Routes.SETUP) { popUpTo(0) { inclusive = true } }
                         },
                         onExit = exitGate::requestExit,
-                        onOpenPrevue = { nav.navigate(Routes.PREVUE) },
                     ),
                 )
             }

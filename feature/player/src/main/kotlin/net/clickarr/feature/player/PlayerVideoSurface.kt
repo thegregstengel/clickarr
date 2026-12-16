@@ -1,8 +1,10 @@
 package net.clickarr.feature.player
 
+import android.content.Context
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +20,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -31,8 +34,9 @@ import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrTextStyles
 
 /**
- * The one video surface. Callers move it between full screen and the guide well.
- * It stays attached to its parent so the picture does not detach and flash.
+ * The video surface. Uses a native SurfaceView during full-screen playback (native 4K HWC output,
+ * HDR10/Dolby Vision, and hardware frame pacing) and hands off to a TextureView via
+ * [PlayerView.switchTargetView] when shrunk into the rounded Guide inset.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -41,27 +45,84 @@ fun PlayerVideoSurface(
     showSubtitles: Boolean,
     modifier: Modifier = Modifier,
     keepScreenOn: Boolean = true,
+    useTextureView: Boolean = false,
 ) {
     AndroidView(
         factory = { ctx ->
-            val view = LayoutInflater.from(ctx).inflate(R.layout.clickarr_player_view, null) as PlayerView
-            view.player = engine.player
-            view.useController = false
-            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            view.keepScreenOn = keepScreenOn
-            view.subtitleView?.applyClickarrStyle()
-            view.blockFocus()
-            view
+            PlayerSurfaceHost(ctx).apply {
+                bind(engine.player, useTextureView, showSubtitles, keepScreenOn)
+            }
         },
-        update = { view ->
-            if (view.player !== engine.player) view.player = engine.player
-            view.keepScreenOn = keepScreenOn
-            view.blockFocus()
-            view.subtitleView?.visibility = if (showSubtitles) View.VISIBLE else View.GONE
+        update = { host ->
+            host.bind(engine.player, useTextureView, showSubtitles, keepScreenOn)
         },
-        onRelease = { view -> view.player = null },
+        onRelease = { host -> host.release() },
         modifier = modifier.focusProperties { canFocus = false },
     )
+}
+
+@OptIn(UnstableApi::class)
+private class PlayerSurfaceHost(context: Context) : FrameLayout(context) {
+    private var activeView: PlayerView? = null
+    private var activeIsTexture: Boolean? = null
+
+    init {
+        blockFocus()
+    }
+
+    fun bind(
+        player: Player,
+        useTextureView: Boolean,
+        showSubtitles: Boolean,
+        keepScreenOn: Boolean,
+    ) {
+        val current = activeView
+        val target = if (current == null || activeIsTexture != useTextureView) {
+            val next = inflatePlayerView(useTextureView)
+            addView(
+                next,
+                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+            if (current != null) {
+                PlayerView.switchTargetView(player, current, next)
+                removeView(current)
+            } else {
+                next.player = player
+            }
+            activeView = next
+            activeIsTexture = useTextureView
+            next
+        } else {
+            if (current.player !== player) current.player = player
+            current
+        }
+        target.keepScreenOn = keepScreenOn
+        target.blockFocus()
+        target.subtitleView?.visibility = if (showSubtitles) View.VISIBLE else View.GONE
+        this.keepScreenOn = keepScreenOn
+        blockFocus()
+    }
+
+    fun release() {
+        activeView?.player = null
+        removeAllViews()
+        activeView = null
+        activeIsTexture = null
+    }
+
+    private fun inflatePlayerView(useTextureView: Boolean): PlayerView {
+        val layout = if (useTextureView) {
+            R.layout.clickarr_player_view
+        } else {
+            R.layout.clickarr_player_surface_view
+        }
+        val view = LayoutInflater.from(context).inflate(layout, this, false) as PlayerView
+        view.useController = false
+        view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        view.subtitleView?.applyClickarrStyle()
+        view.blockFocus()
+        return view
+    }
 }
 
 /**
@@ -108,7 +169,7 @@ fun InsetStatusOverlay(state: TuneState, modifier: Modifier = Modifier) {
     }
 }
 
-private fun PlayerView.blockFocus() {
+private fun ViewGroup.blockFocus() {
     isFocusable = false
     isFocusableInTouchMode = false
     descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS

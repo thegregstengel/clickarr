@@ -5,6 +5,13 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ## [Unreleased]
 
+## 2026.12.15.4
+
+### Changed
+
+- Playback surface: restored native `SurfaceView` rendering for full-screen video (bringing back native 4K Hardware Composer output, HDR10/Dolby Vision passthrough, and hardware frame pacing) while handing off cleanly to `TextureView` via `PlayerView.switchTargetView` for the rounded Guide preview inset.
+- Guide top bar: removed the `Ch. 0 Prevue` chip next to Guide (Channel 0 Prevue remains available by dialing `0` in the player).
+
 ## 2026.12.15.3
 
 ### Fixed
