@@ -9,7 +9,7 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ### Changed
 
-- Playback surface: restored native `SurfaceView` rendering for full-screen video (bringing back native 4K Hardware Composer output, HDR10/Dolby Vision passthrough, and hardware frame pacing) while handing off cleanly to `TextureView` via `PlayerView.switchTargetView` for the rounded Guide preview inset.
+- Playback surface & bitrate ceiling: restored native `SurfaceView` rendering for full-screen video (bringing back native 4K Hardware Composer output, HDR10/Dolby Vision passthrough, and hardware frame pacing) while handing off cleanly to `TextureView` via `PlayerView.switchTargetView` for the rounded Guide preview inset; raised `DeviceProfiles` LAN bitrate ceilings to 120 Mbps (4K) and 40 Mbps (1080p) so high-bitrate Blu-ray remuxes Direct Play instead of triggering server transcoding.
 - Guide top bar: removed the `Ch. 0 Prevue` chip next to Guide (Channel 0 Prevue remains available by dialing `0` in the player).
 
 ## 2026.12.15.3
