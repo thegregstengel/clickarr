@@ -110,13 +110,15 @@ private fun ChooseMode(s: EditorStep.ChooseMode, vm: EditorViewModel) {
         style = ClickarrTextStyles.Body,
         color = ClickarrColors.TextSecondary,
     )
-    s.modes.forEach { mode ->
-        ListItem(
-            selected = false,
-            onClick = { vm.chooseMode(mode) },
-            headlineContent = { Text(mode.label, style = ClickarrTextStyles.RowTitle) },
-            supportingContent = { Text(mode.hint, style = ClickarrTextStyles.Caption, color = ClickarrColors.TextSecondary) },
-        )
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        items(s.modes) { mode ->
+            ListItem(
+                selected = false,
+                onClick = { vm.chooseMode(mode) },
+                headlineContent = { Text(mode.label, style = ClickarrTextStyles.RowTitle) },
+                supportingContent = { Text(mode.hint, style = ClickarrTextStyles.Caption, color = ClickarrColors.TextSecondary) },
+            )
+        }
     }
 }
 

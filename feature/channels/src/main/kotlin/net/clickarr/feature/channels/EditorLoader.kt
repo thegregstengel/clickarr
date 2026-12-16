@@ -84,12 +84,27 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
         val contentRatings = rows.mapNotNull { it.contentRating }
             .distinct()
             .sortedWith(compareBy<String>({ ratingRank(it) }, { it.lowercase() }))
+        val networks = rows.mapNotNull { it.network?.trim()?.takeIf(String::isNotEmpty) }.distinct().sortedBy(::titleSortKey)
+        val studios = rows.mapNotNull { it.studio?.trim()?.takeIf(String::isNotEmpty) }.distinct().sortedBy(::titleSortKey)
+        val labels = rows.flatMap { it.labels }.map(String::trim).filter(String::isNotEmpty).distinct().sortedBy(::titleSortKey)
         val collections = provider()?.collections(lib.ref)?.fold(
             { it.sortedBy { c -> c.name.lowercase() } },
             { emptyList() },
         ) ?: emptyList()
         return Outcome.Success(
-            EditorStep.PickLibrary(lib, genres, decades, contentRatings, filter, rows, selected, collections = collections),
+            EditorStep.PickLibrary(
+                library = lib,
+                genres = genres,
+                decades = decades,
+                contentRatings = contentRatings,
+                filter = filter,
+                titles = rows,
+                selected = selected,
+                collections = collections,
+                networks = networks,
+                studios = studios,
+                labels = labels,
+            ),
         )
     }
 
@@ -112,6 +127,7 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
             }
             ChannelMode.COLLECTION -> collections(lib, (source as ProgrammingSource.Collection).ref, bulkAllowed = false)
             ChannelMode.PLAYLIST -> playlists(lib, (source as ProgrammingSource.Playlist).ref, bulkAllowed = false)
+            ChannelMode.RECENTLY_ADDED -> Outcome.Failure(ClickarrError.Invalid("This channel's content cannot be edited here"))
         }
     }
 
@@ -139,6 +155,8 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
                         genres = v.genres,
                         detail = listOfNotNull(v.artist, v.album).takeIf { it.isNotEmpty() }?.joinToString(" · "),
                         contentRating = v.contentRating,
+                        labels = v.labels,
+                        runtimeMinutes = v.runtime.inWholeMinutes.toInt().takeIf { it > 0 },
                     )
                 }
             }
@@ -256,6 +274,8 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
         m.genres,
         contentRating = m.contentRating,
         studio = m.studio,
+        labels = m.labels,
+        runtimeMinutes = m.runtime.inWholeMinutes.toInt().takeIf { it > 0 },
     )
 
     private fun fromShow(s: Show) = LibraryTitle(
@@ -267,6 +287,7 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
         contentRating = s.contentRating,
         studio = s.studio,
         network = s.network,
+        labels = s.labels,
     )
 
     private fun <T> noServer(): Outcome<T> =

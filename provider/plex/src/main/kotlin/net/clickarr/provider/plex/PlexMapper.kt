@@ -79,6 +79,7 @@ internal class PlexMapper(private val provider: ProviderId) {
         seasonCount = m.childCount ?: 0,
         episodeCount = m.leafCount ?: 0,
         contentRating = m.contentRating?.trim()?.takeIf { it.isNotEmpty() },
+        labels = labels(m),
     )
 
     fun movie(m: PlexMetadata) = Movie(
@@ -93,6 +94,7 @@ internal class PlexMapper(private val provider: ProviderId) {
         media = versions(m),
         contentRating = m.contentRating?.trim()?.takeIf { it.isNotEmpty() },
         airDate = parseIsoDate(m.originallyAvailableAt),
+        labels = labels(m),
     )
 
     fun episode(m: PlexMetadata) = Episode(
@@ -126,7 +128,11 @@ internal class PlexMapper(private val provider: ProviderId) {
         summary = m.summary,
         contentRating = m.contentRating?.trim()?.takeIf { it.isNotEmpty() },
         airDate = parseIsoDate(m.originallyAvailableAt),
+        labels = labels(m),
     )
+
+    private fun labels(m: PlexMetadata): List<String> =
+        m.labels.mapNotNull { it.tag.trim().takeIf(String::isNotEmpty) }
 
     private fun videoKind(subtype: String?, defaultKind: VideoKind): VideoKind = when (subtype?.lowercase()) {
         "trailer" -> VideoKind.TRAILER

@@ -59,6 +59,10 @@ data class MediaFilter(
     val contentRatings: Set<String> = emptySet(),
     /** Collections whose titles are left out of a library channel. Empty means nothing is excluded. */
     val excludeCollections: Set<MediaRef> = emptySet(),
+    /** Optional inclusive minimum runtime in minutes (applied to playable items such as movies/videos). */
+    val minRuntimeMinutes: Int? = null,
+    /** Optional inclusive maximum runtime in minutes (applied to playable items such as movies/videos). */
+    val maxRuntimeMinutes: Int? = null,
 )
 
 /** Decades that restrict this filter: [MediaFilter.decades] when set, else the legacy [MediaFilter.decadeStart]. */

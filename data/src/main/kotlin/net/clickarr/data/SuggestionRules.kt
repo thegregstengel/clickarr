@@ -145,7 +145,7 @@ object SuggestionRules {
     fun reruns(scan: LibraryScan, t: Thresholds): List<Suggestion> =
         scan.shows.values.flatten()
             .filter { it.episodeCount >= t.rerunEpisodes }
-            .sortedByDescending { it.episodeCount }
+            .sortedWith(compareBy<Show> { isDailyFormat(it) }.thenByDescending { it.episodeCount })
             .map { show ->
                 Suggestion(
                     show.title, ProgrammingSource.Shows(listOf(show.ref)), glyph(glyphFor(show.genres, "tv")),
@@ -240,7 +240,9 @@ object SuggestionRules {
         val scored = ArrayList<Pair<Int, Suggestion>>()
         for ((lib, shows) in scan.shows) {
             val grouped = shows
-                .mapNotNull { show -> show.network?.trim()?.takeIf(String::isNotEmpty)?.let { it to show } }
+                .mapNotNull { show ->
+                    show.network?.trim()?.takeIf { it.isNotEmpty() && !isFilmStudioName(it) }?.let { it to show }
+                }
                 .groupBy { (network, _) -> network.lowercase() }
             for ((_, entries) in grouped) {
                 if (entries.size < t.networkShows) continue
@@ -396,6 +398,20 @@ object SuggestionRules {
 }
 
 private const val SHOW_RUN_MAX = 3
+
+private val DAILY_FORMAT_GENRES = setOf("talk", "talk show", "news", "game show", "game-show", "soap")
+
+private val FILM_STUDIO_NETWORK_SUFFIXES = listOf(
+    "pictures", "films", "movies", "cinema", "entertainment", "productions", "animation", "studios",
+)
+
+private fun isDailyFormat(show: Show): Boolean =
+    show.genres.any { it.trim().lowercase() in DAILY_FORMAT_GENRES }
+
+private fun isFilmStudioName(name: String): Boolean {
+    val lower = name.trim().lowercase()
+    return FILM_STUDIO_NETWORK_SUFFIXES.any { lower.endsWith(it) }
+}
 
 private val GENRE_GLYPHS = mapOf(
     "comedy" to "laugh", "drama" to "drama", "horror" to "ghost", "science fiction" to "rocket", "sci-fi" to "rocket",

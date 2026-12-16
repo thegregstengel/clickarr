@@ -16,6 +16,15 @@ sealed interface LibraryUiAction {
     data class SetYearTo(val year: Int?) : LibraryUiAction
     data object OpenExcludeCollections : LibraryUiAction
     data class ToggleExcludeCollection(val ref: MediaRef) : LibraryUiAction
+    data object OpenNetworks : LibraryUiAction
+    data object OpenStudios : LibraryUiAction
+    data object OpenLabels : LibraryUiAction
+    data object OpenRuntime : LibraryUiAction
+    data class ToggleNetwork(val network: String) : LibraryUiAction
+    data class ToggleStudio(val studio: String) : LibraryUiAction
+    data class ToggleLabel(val label: String) : LibraryUiAction
+    data class SetRuntimeBucket(val min: Int?, val max: Int?) : LibraryUiAction
+    data class SetQuery(val query: String) : LibraryUiAction
     /** Add every title that matches the current filter to the selection. */
     data object SelectAllVisible : LibraryUiAction
     /** Clear selected titles. Does not clear the filter. */
@@ -51,11 +60,10 @@ internal object EditorLibraryOps {
     fun closePane(s: EditorStep.PickLibrary): EditorStep.PickLibrary =
         s.copy(pane = LibraryPane.MAIN, draftFilter = null)
 
-    /** True when Confirm may run: any filter active, and/or at least one visible title selected. */
+    /** True when Confirm may run: any title in the library (for a full-library channel) or any filter active. */
     fun canCreate(s: EditorStep.PickLibrary): Boolean {
         if (s.pane != LibraryPane.MAIN) return false
-        if (hasFilter(s.filter)) return true
-        return visibleSelected(s).isNotEmpty()
+        return s.titles.isNotEmpty() || hasFilter(s.filter)
     }
 
     /**
@@ -81,10 +89,12 @@ internal object EditorLibraryOps {
         val parts = buildList {
             addAll(s.filter.networks)
             addAll(s.filter.studios)
+            addAll(s.filter.labels)
             addAll(s.filter.decadeSet().sorted().map { "${it}s" })
             EditorSourcesOps.yearSpan(s.filter.yearFrom, s.filter.yearTo)?.let(::add)
             addAll(s.filter.genres)
             addAll(s.filter.contentRatings)
+            EditorLibraryFilters.runtimeSpan(s.filter)?.let(::add)
         }
         val name = parts.joinToString(" ").ifBlank { s.library.name }
         return ProgrammingSource.Library(s.library.ref, s.filter) to name
@@ -97,15 +107,29 @@ internal object EditorLibraryOps {
             filter.decadeSet().isNotEmpty() ||
             filter.contentRatings.isNotEmpty() ||
             filter.studios.isNotEmpty() ||
-            filter.networks.isNotEmpty()
+            filter.networks.isNotEmpty() ||
+            filter.labels.isNotEmpty()
 
-    /** Selected titles that still match the current filter. */
+    /** Selected titles that still match the current filter (never discarded when changing the search box). */
     fun visibleSelected(s: EditorStep.PickLibrary): List<LibraryTitle> =
         s.titles.filter { it.ref in s.selected && titleMatches(it, s.filter) }
 
+    /** Live title search match against title, detail, studio, network, or labels. */
+    fun queryMatches(title: LibraryTitle, query: String): Boolean {
+        val needle = query.trim()
+        if (needle.isEmpty()) return true
+        return title.title.contains(needle, ignoreCase = true) ||
+            title.detail?.contains(needle, ignoreCase = true) == true ||
+            title.studio?.contains(needle, ignoreCase = true) == true ||
+            title.network?.contains(needle, ignoreCase = true) == true ||
+            title.labels.any { it.contains(needle, ignoreCase = true) }
+    }
+
     /** Title rows use the same filter rules as a library [MediaFilter]. */
     fun titleMatches(title: LibraryTitle, filter: MediaFilter): Boolean =
-        catalogMatches(title, filter) && EditorLibraryFilters.yearMatches(title, filter)
+        catalogMatches(title, filter) &&
+            EditorLibraryFilters.yearMatches(title, filter) &&
+            EditorLibraryFilters.runtimeMatches(title, filter)
 
     private fun catalogMatches(title: LibraryTitle, filter: MediaFilter): Boolean {
         val genresOk = filter.genres.isEmpty() ||
@@ -115,7 +139,9 @@ internal object EditorLibraryOps {
         val ratingsOk = title.contentRating.matchesFilter(filter.contentRatings)
         val studiosOk = title.studio.matchesFilter(filter.studios)
         val networksOk = title.network.matchesFilter(filter.networks)
-        return genresOk && decadesOk && ratingsOk && studiosOk && networksOk
+        val labelsOk = filter.labels.isEmpty() ||
+            title.labels.any { l -> filter.labels.any { it.equals(l, ignoreCase = true) } }
+        return genresOk && decadesOk && ratingsOk && studiosOk && networksOk && labelsOk
     }
 
     private fun String?.matchesFilter(wanted: Set<String>): Boolean {

@@ -54,6 +54,7 @@ internal class JellyfinMapper(private val provider: ProviderId) {
         episodeCount = v.recursiveCount ?: 0,
         summary = v.overview,
         contentRating = v.officialRating?.trim()?.takeIf { it.isNotEmpty() },
+        labels = labels(v),
     )
 
     fun season(v: JfItem) = Season(
@@ -108,6 +109,7 @@ internal class JellyfinMapper(private val provider: ProviderId) {
         summary = v.overview,
         contentRating = v.officialRating?.trim()?.takeIf { it.isNotEmpty() },
         airDate = parseIsoDate(v.premiereDate),
+        labels = labels(v),
     )
 
     fun video(v: JfItem, defaultKind: VideoKind = VideoKind.OTHER): Video {
@@ -138,8 +140,12 @@ internal class JellyfinMapper(private val provider: ProviderId) {
             summary = v.overview,
             contentRating = v.officialRating?.trim()?.takeIf { it.isNotEmpty() },
             airDate = parseIsoDate(v.premiereDate),
+            labels = labels(v),
         )
     }
+
+    private fun labels(v: JfItem): List<String> =
+        v.tags.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
 
     fun collection(v: JfItem) = Collection(ref(v.id), v.name, v.childCount)
 

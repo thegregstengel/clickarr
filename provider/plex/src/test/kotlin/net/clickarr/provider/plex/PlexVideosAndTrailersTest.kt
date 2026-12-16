@@ -187,6 +187,21 @@ class PlexVideosAndTrailersTest {
         server.takeRequest().requestUrl?.encodedPath shouldBe "/library/metadata/101/extras"
     }
 
+    @Test
+    fun `Plex Label tags decode and map to labels on shows, movies, and videos`() {
+        val raw = """
+            {"MediaContainer":{"Metadata":[
+              {"ratingKey":"1","type":"show","title":"The Office","Label":[{"tag":" Favorites "},{"tag":""},{"tag":"Work"}]},
+              {"ratingKey":"2","type":"movie","title":"Alien","duration":7020000,"Label":[{"tag":"Sci-Fi Classic"},{"tag":"   "}]},
+              {"ratingKey":"3","type":"clip","title":"Take On Me","duration":240000,"Label":[{"tag":"80s"}]}
+            ]}}
+        """.trimIndent()
+        val items = plexJson.decodeFromString(PlexResponse.serializer(), raw).container.metadata
+        mapper.show(items[0]).labels shouldBe listOf("Favorites", "Work")
+        mapper.movie(items[1]).labels shouldBe listOf("Sci-Fi Classic")
+        mapper.video(items[2]).labels shouldBe listOf("80s")
+    }
+
     private fun jsonOk(body: String) =
         MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody(body)
 }

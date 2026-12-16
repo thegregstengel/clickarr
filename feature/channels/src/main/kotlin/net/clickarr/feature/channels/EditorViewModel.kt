@@ -369,14 +369,7 @@ class EditorViewModel @Inject constructor(
                     _step.value = EditorStep.ChooseMode(lib, modesFor())
                 }
             }
-            is EditorStep.Details -> if (s.draft.editing == null) {
-                if (s.draft.source is ProgrammingSource.Union) {
-                    openReview(s.draft, fromDetailsBack = true)
-                } else {
-                    val lib = library ?: return goLibraries()
-                    openMode(lib, mode)
-                }
-            }
+            is EditorStep.Details -> pickerReturn.backFromDetails(s.draft)
             else -> Unit
         }
     }
@@ -396,6 +389,11 @@ class EditorViewModel @Inject constructor(
     }
 
     private fun openMode(lib: Library, picked: ChannelMode) {
+        if (picked == ChannelMode.RECENTLY_ADDED) {
+            val source = ProgrammingSource.RecentlyAdded(providerId = lib.ref.provider, library = lib.ref)
+            applySource(source, "Recently Added · ${lib.name}")
+            return
+        }
         val bulkAllowed = selectionsDraft == null
         _step.value = EditorStep.Loading
         viewModelScope.launch {
@@ -403,6 +401,7 @@ class EditorViewModel @Inject constructor(
                 ChannelMode.COLLECTION -> loader.collections(lib, bulkAllowed = bulkAllowed)
                 ChannelMode.LIBRARY -> loader.library(lib)
                 ChannelMode.PLAYLIST -> loader.playlists(lib, bulkAllowed = bulkAllowed)
+                ChannelMode.RECENTLY_ADDED -> error("Handled before launch")
             }
             _step.value = when (result) {
                 is Outcome.Success -> result.value
@@ -464,6 +463,20 @@ class EditorViewModel @Inject constructor(
                 selectionsDraft = null
                 returnToReview = false
                 _step.value = EditorStep.Details(draft)
+            }
+        }
+
+        fun backFromDetails(draft: EditorDraft) {
+            if (draft.editing != null) return
+            if (draft.source is ProgrammingSource.Union) {
+                openReview(draft, fromDetailsBack = true)
+                return
+            }
+            val lib = library ?: return goLibraries()
+            if (mode == ChannelMode.RECENTLY_ADDED) {
+                _step.value = EditorStep.ChooseMode(lib, modesFor())
+            } else {
+                openMode(lib, mode)
             }
         }
     }

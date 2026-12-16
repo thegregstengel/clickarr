@@ -9,9 +9,12 @@ import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -261,6 +264,10 @@ class PlayerViewModel @Inject constructor(
     private val _digits = MutableStateFlow("")
     val digits: StateFlow<String> = _digits.asStateFlow()
 
+    /** Emits when the viewer dials channel 0 (Prevue / TV Guide Channel) and commits it. */
+    private val _openPrevue = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val openPrevue: SharedFlow<Unit> = _openPrevue.asSharedFlow()
+
     /** The channel tuned before the current one, for cable-style Last Channel / Recall. */
     private val _previousChannel = MutableStateFlow<Channel?>(null)
     val previousChannel: StateFlow<Channel?> = _previousChannel.asStateFlow()
@@ -431,6 +438,10 @@ class PlayerViewModel @Inject constructor(
         if (raw.isEmpty()) return
         val number = raw.toIntOrNull()
         _digits.value = ""
+        if (number == 0) {
+            _openPrevue.tryEmit(Unit)
+            return
+        }
         val target = number?.let { n -> channels.value.firstOrNull { it.number == n } }
         if (target != null) tuneTo(target) else showNotice("Channel $raw not found")
     }

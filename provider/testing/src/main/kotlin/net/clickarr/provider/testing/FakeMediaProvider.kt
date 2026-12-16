@@ -168,10 +168,12 @@ class FakeLibrary(
                 Artwork(poster = ArtworkRef(provider, "/art/office"), logo = ArtworkRef(provider, "/art/office-logo")),
                 listOf("Comedy"), 2005, "NBC", "NBC", 2, 4,
                 contentRating = "TV-14",
+                labels = listOf("Favorites", "Work Comedy"),
             )
             val parks = Show(
                 ref("show-parks"), "Parks and Recreation", Artwork(), listOf("Comedy"), 2009, "NBC", "NBC", 1, 2,
                 contentRating = "TV-PG",
+                labels = listOf("Comfort"),
             )
             val episodes = buildList {
                 var n = 0
@@ -198,13 +200,28 @@ class FakeLibrary(
                     }
                 }
             }
-            fun movie(id: String, title: String, genres: List<String>, year: Int, studio: String, minutes: Int) = Movie(
+            fun movie(
+                id: String,
+                title: String,
+                genres: List<String>,
+                year: Int,
+                studio: String,
+                minutes: Int,
+                labels: List<String> = emptyList(),
+            ) = Movie(
                 ref("mv-$id"), title, Artwork(), genres, year, studio, minutes.minutes, listOf(version("v-$id", minutes.minutes)),
+                labels = labels,
             )
             val movies = listOf(
-                movie("fellowship", "The Fellowship of the Ring", listOf("Fantasy", "Adventure"), 2001, "New Line", 178),
-                movie("towers", "The Two Towers", listOf("Fantasy", "Adventure"), 2002, "New Line", 179),
-                movie("bttf", "Back to the Future", listOf("Comedy", "Sci-Fi"), 1985, "Universal", 116),
+                movie(
+                    "fellowship", "The Fellowship of the Ring", listOf("Fantasy", "Adventure"), 2001, "New Line", 178,
+                    labels = listOf("Favorites", "Extended"),
+                ),
+                movie("towers", "The Two Towers", listOf("Fantasy", "Adventure"), 2002, "New Line", 179, labels = listOf("Extended")),
+                movie(
+                    "bttf", "Back to the Future", listOf("Comedy", "Sci-Fi"), 1985, "Universal", 116,
+                    labels = listOf("Favorites", "80s Classics"),
+                ),
                 movie("goonies", "The Goonies", listOf("Adventure", "Comedy"), 1985, "Warner", 114),
             )
             val musicVideos = sampleMusicVideos(provider)

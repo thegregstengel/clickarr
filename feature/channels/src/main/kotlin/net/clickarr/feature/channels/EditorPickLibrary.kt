@@ -1,12 +1,15 @@
 package net.clickarr.feature.channels
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,14 +18,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
@@ -33,6 +41,7 @@ import net.clickarr.core.model.MediaFilter
 import net.clickarr.core.model.MediaRef
 import net.clickarr.core.model.decadeSet
 import net.clickarr.ui.design.ClickarrColors
+import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrTextStyles
 
 /**
@@ -42,19 +51,22 @@ import net.clickarr.ui.design.ClickarrTextStyles
  */
 @Composable
 internal fun PickLibrary(s: EditorStep.PickLibrary, vm: EditorViewModel) {
+    if (s.pane == LibraryPane.MAIN) {
+        LibraryMain(s, vm)
+    } else {
+        PickLibraryFilterPane(s, s.draftFilter ?: s.filter, vm)
+    }
+}
+
+@Composable
+private fun PickLibraryFilterPane(s: EditorStep.PickLibrary, active: MediaFilter, vm: EditorViewModel) {
     when (s.pane) {
-        LibraryPane.MAIN -> LibraryMain(s, vm)
-        LibraryPane.GENRES -> FilterMultiSelect(
-            title = "Genres",
-            items = s.genres,
-            selected = { (s.draftFilter ?: s.filter).genres.contains(it) },
-            label = { it },
-            onToggle = { vm.onLibrary(LibraryUiAction.ToggleGenre(it)) },
-            onApply = { vm.onLibrary(LibraryUiAction.ApplyFilters) },
-            onCancel = vm::back,
-        )
+        LibraryPane.MAIN -> Unit
+        LibraryPane.GENRES -> StringFilterPane("Genres", s.genres, active.genres, vm) {
+            vm.onLibrary(LibraryUiAction.ToggleGenre(it))
+        }
         LibraryPane.DECADES -> {
-            val decadesOn = (s.draftFilter ?: s.filter).decadeSet()
+            val decadesOn = active.decadeSet()
             FilterMultiSelect(
                 title = "Decades",
                 items = s.decades,
@@ -65,127 +77,195 @@ internal fun PickLibrary(s: EditorStep.PickLibrary, vm: EditorViewModel) {
                 onCancel = vm::back,
             )
         }
-        LibraryPane.RATINGS -> {
-            val ratingsOn = (s.draftFilter ?: s.filter).contentRatings
-            FilterMultiSelect(
-                title = "Content ratings",
-                items = s.contentRatings,
-                selected = { rating -> ratingsOn.any { it.equals(rating, ignoreCase = true) } },
-                label = { it },
-                onToggle = { vm.onLibrary(LibraryUiAction.ToggleRating(it)) },
-                onApply = { vm.onLibrary(LibraryUiAction.ApplyFilters) },
-                onCancel = vm::back,
-            )
+        LibraryPane.RATINGS -> StringFilterPane("Content ratings", s.contentRatings, active.contentRatings, vm) {
+            vm.onLibrary(LibraryUiAction.ToggleRating(it))
         }
         LibraryPane.YEARS -> YearRangePane(s, vm)
         LibraryPane.EXCLUDE_COLLECTIONS -> ExcludeCollectionsPane(s, vm)
+        LibraryPane.NETWORKS -> StringFilterPane("Networks", s.networks, active.networks, vm) {
+            vm.onLibrary(LibraryUiAction.ToggleNetwork(it))
+        }
+        LibraryPane.STUDIOS -> StringFilterPane("Studios", s.studios, active.studios, vm) {
+            vm.onLibrary(LibraryUiAction.ToggleStudio(it))
+        }
+        LibraryPane.LABELS -> StringFilterPane("Labels", s.labels, active.labels, vm) {
+            vm.onLibrary(LibraryUiAction.ToggleLabel(it))
+        }
+        LibraryPane.RUNTIME -> RuntimePane(s, vm)
     }
 }
 
 @Composable
+private fun StringFilterPane(
+    title: String,
+    items: List<String>,
+    active: Set<String>,
+    vm: EditorViewModel,
+    onToggle: (String) -> Unit,
+) {
+    FilterMultiSelect(
+        title = title,
+        items = items,
+        selected = { value -> active.any { it.equals(value, ignoreCase = true) } },
+        label = { it },
+        onToggle = onToggle,
+        onApply = { vm.onLibrary(LibraryUiAction.ApplyFilters) },
+        onCancel = vm::back,
+    )
+}
+
+@Composable
 private fun LibraryMain(s: EditorStep.PickLibrary, vm: EditorViewModel) {
-    val filtered = remember(s.filter, s.titles) {
+    val filterMatched = remember(s.filter, s.titles) {
         s.titles.filter { EditorLibraryOps.titleMatches(it, s.filter) }
+    }
+    val displayed = remember(filterMatched, s.query) {
+        filterMatched.filter { EditorLibraryOps.queryMatches(it, s.query) }
     }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val selectAllFocus = remember { FocusRequester() }
-    val clearFocus = remember { FocusRequester() }
-    val createFocus = remember { FocusRequester() }
-    val cancelFocus = remember { FocusRequester() }
-    val pickedVisible = remember(filtered, s.selected) {
-        filtered.filter { it.ref in s.selected }
+    val railFocus = remember { LibraryRailFocus() }
+    val pickedVisible = remember(filterMatched, s.selected) {
+        filterMatched.filter { it.ref in s.selected }
     }
-    val canCreate = remember(s.pane, s.filter, pickedVisible) {
-        s.pane == LibraryPane.MAIN && (EditorLibraryOps.hasFilter(s.filter) || pickedVisible.isNotEmpty())
-    }
-    val canSelectAll = remember(filtered, s.selected) {
-        filtered.isNotEmpty() && filtered.any { it.ref !in s.selected }
+    val canCreate = remember(s.pane, s.filter, s.titles) { EditorLibraryOps.canCreate(s) }
+    val canSelectAll = remember(displayed, s.selected) {
+        displayed.isNotEmpty() && displayed.any { it.ref !in s.selected }
     }
     val canClear = s.selected.isNotEmpty()
-    val railFocus = when {
-        canSelectAll -> selectAllFocus
-        canClear -> clearFocus
-        canCreate -> createFocus
-        else -> cancelFocus
+    val railTarget = when {
+        canSelectAll -> railFocus.selectAll
+        canClear -> railFocus.clear
+        canCreate -> railFocus.create
+        else -> railFocus.cancel
     }
-    val toAction = Modifier.focusProperties { right = railFocus }
-    Column(Modifier.fillMaxWidth().fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val toAction = Modifier.focusProperties { right = railTarget }
+    Column(Modifier.fillMaxWidth().fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FilterActions(s, vm)
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            TitleList(
-                titles = filtered,
-                selected = s.selected,
-                onToggle = { vm.onLibrary(LibraryUiAction.ToggleTitle(it)) },
-                listState = listState,
-                modifier = Modifier.weight(1f),
-            )
-            LetterIndex(filtered, rowModifier = toAction) { key ->
-                val index = filtered.indexOfFirst { titleJumpKey(it.title) == key }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TitleSearchBar(s.query) { vm.onLibrary(LibraryUiAction.SetQuery(it)) }
+                TitleList(
+                    titles = displayed,
+                    selected = s.selected,
+                    query = s.query,
+                    onToggle = { vm.onLibrary(LibraryUiAction.ToggleTitle(it)) },
+                    listState = listState,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            LetterIndex(displayed, rowModifier = toAction) { key ->
+                val index = displayed.indexOfFirst { titleJumpKey(it.title) == key }
                 if (index >= 0) scope.launch { listState.animateScrollToItem(index) }
             }
-            Column(
-                Modifier.width(200.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    "${filtered.size} titles",
-                    style = ClickarrTextStyles.Body,
-                    color = ClickarrColors.TextSecondary,
-                )
-                Text(
-                    "${pickedVisible.size} selected",
-                    style = ClickarrTextStyles.Caption,
-                    color = ClickarrColors.TextMuted,
-                )
-                val editingSelections = vm.isEditingSelections()
-                val confirmLabel = if (editingSelections) "Apply" else "Create"
-                Button(
-                    onClick = { vm.onLibrary(LibraryUiAction.SelectAllVisible) },
-                    enabled = canSelectAll,
-                    modifier = Modifier.focusRequester(selectAllFocus),
-                ) { Text("Select all") }
-                Button(
-                    onClick = { vm.onLibrary(LibraryUiAction.ClearSelection) },
-                    enabled = canClear,
-                    modifier = Modifier.focusRequester(clearFocus),
-                ) { Text("Clear selection") }
-                Button(
-                    onClick = { vm.onLibrary(LibraryUiAction.Confirm) },
-                    enabled = canCreate,
-                    modifier = Modifier.focusRequester(createFocus),
-                ) {
-                    Text(confirmLabel)
-                }
-                Button(onClick = vm::back, modifier = Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
-                val excluded = s.filter.excludeCollections.size
-                if (excluded > 0) {
-                    Text(
-                        exclusionCaption(excluded),
-                        style = ClickarrTextStyles.Caption,
-                        color = ClickarrColors.TextMuted,
-                    )
-                }
-                Text(
-                    when {
-                        pickedVisible.isNotEmpty() ->
-                            "Press Right past the letter index to reach $confirmLabel."
-                        canCreate ->
-                            "$confirmLabel uses every title matching the filters."
-                        else ->
-                            "Apply a filter or select titles to $confirmLabel."
-                    },
-                    style = ClickarrTextStyles.Caption,
-                    color = ClickarrColors.TextMuted,
-                )
-            }
+            LibraryActionRail(
+                s = s,
+                vm = vm,
+                shownCount = displayed.size,
+                pickedCount = pickedVisible.size,
+                canSelectAll = canSelectAll,
+                canCreate = canCreate,
+                focus = railFocus,
+            )
         }
+    }
+}
+
+private class LibraryRailFocus {
+    val selectAll = FocusRequester()
+    val clear = FocusRequester()
+    val create = FocusRequester()
+    val cancel = FocusRequester()
+}
+
+@Composable
+private fun TitleSearchBar(query: String, onQuery: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .weight(1f)
+                .background(ClickarrColors.BgCell, RoundedCornerShape(ClickarrDimens.RadiusCell))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (query.isEmpty()) {
+                Text("Search titles…", style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextMuted)
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQuery,
+                singleLine = true,
+                cursorBrush = SolidColor(ClickarrColors.AccentGlow),
+                textStyle = ClickarrTextStyles.Secondary.copy(color = ClickarrColors.TextPrimary),
+                modifier = Modifier.fillMaxWidth().testTag("editor.library.search"),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Button(onClick = { onQuery("") }) { Text("×") }
+        }
+    }
+}
+
+@Composable
+private fun LibraryActionRail(
+    s: EditorStep.PickLibrary,
+    vm: EditorViewModel,
+    shownCount: Int,
+    pickedCount: Int,
+    canSelectAll: Boolean,
+    canCreate: Boolean,
+    focus: LibraryRailFocus,
+) {
+    val confirmLabel = if (vm.isEditingSelections()) "Apply" else "Create"
+    val hasFilters = EditorLibraryOps.hasFilter(s.filter)
+    Column(
+        Modifier.width(200.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("$shownCount titles", style = ClickarrTextStyles.Body, color = ClickarrColors.TextSecondary)
+        Text("$pickedCount selected", style = ClickarrTextStyles.Caption, color = ClickarrColors.TextMuted)
+        Button(
+            onClick = { vm.onLibrary(LibraryUiAction.SelectAllVisible) },
+            enabled = canSelectAll,
+            modifier = Modifier.focusRequester(focus.selectAll),
+        ) { Text("Select all") }
+        Button(
+            onClick = { vm.onLibrary(LibraryUiAction.ClearSelection) },
+            enabled = s.selected.isNotEmpty(),
+            modifier = Modifier.focusRequester(focus.clear),
+        ) { Text("Clear selection") }
+        Button(
+            onClick = { vm.onLibrary(LibraryUiAction.Confirm) },
+            enabled = canCreate,
+            modifier = Modifier.focusRequester(focus.create),
+        ) { Text(confirmLabel) }
+        Button(onClick = vm::back, modifier = Modifier.focusRequester(focus.cancel)) { Text("Cancel") }
+        val excluded = s.filter.excludeCollections.size
+        if (excluded > 0) {
+            Text(exclusionCaption(excluded), style = ClickarrTextStyles.Caption, color = ClickarrColors.TextMuted)
+        }
+        Text(
+            when {
+                pickedCount > 0 -> "Press Right past the letter index to reach $confirmLabel."
+                hasFilters -> "$confirmLabel uses every title matching the filters."
+                canCreate -> "$confirmLabel uses every title in ${s.library.name}."
+                else -> "Apply a filter or select titles to $confirmLabel."
+            },
+            style = ClickarrTextStyles.Caption,
+            color = ClickarrColors.TextMuted,
+        )
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilterActions(s: EditorStep.PickLibrary, vm: EditorViewModel) {
+    val hasRuntimes = remember(s.titles) { s.titles.any { it.runtimeMinutes != null } }
+    val runtimeSpan = EditorLibraryFilters.runtimeSpan(s.filter)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -201,6 +281,26 @@ private fun FilterActions(s: EditorStep.PickLibrary, vm: EditorViewModel) {
         }
         Button(onClick = { vm.onLibrary(LibraryUiAction.OpenRatings) }) {
             Text(filterLabel("Ratings", s.filter.contentRatings.size))
+        }
+        if (s.networks.isNotEmpty() || s.filter.networks.isNotEmpty()) {
+            Button(onClick = { vm.onLibrary(LibraryUiAction.OpenNetworks) }) {
+                Text(filterLabel("Networks", s.filter.networks.size))
+            }
+        }
+        if (s.studios.isNotEmpty() || s.filter.studios.isNotEmpty()) {
+            Button(onClick = { vm.onLibrary(LibraryUiAction.OpenStudios) }) {
+                Text(filterLabel("Studios", s.filter.studios.size))
+            }
+        }
+        if (s.labels.isNotEmpty() || s.filter.labels.isNotEmpty()) {
+            Button(onClick = { vm.onLibrary(LibraryUiAction.OpenLabels) }) {
+                Text(filterLabel("Labels", s.filter.labels.size))
+            }
+        }
+        if (hasRuntimes || runtimeSpan != null) {
+            Button(onClick = { vm.onLibrary(LibraryUiAction.OpenRuntime) }) {
+                Text(if (runtimeSpan != null) "Runtime ($runtimeSpan)" else "Runtime")
+            }
         }
         if (s.collections.isNotEmpty()) {
             Button(onClick = { vm.onLibrary(LibraryUiAction.OpenExcludeCollections) }) {
@@ -273,12 +373,14 @@ private fun <T> FilterMultiSelect(
 private fun TitleList(
     titles: List<LibraryTitle>,
     selected: Set<MediaRef>,
+    query: String,
     onToggle: (MediaRef) -> Unit,
     listState: LazyListState,
     modifier: Modifier,
 ) {
     if (titles.isEmpty()) {
-        Text("Nothing matches these filters.", style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextMuted)
+        val emptyMsg = if (query.isNotBlank()) "No titles match \"${query.trim()}\"." else "Nothing matches these filters."
+        Text(emptyMsg, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextMuted)
     } else {
         LazyColumn(modifier, state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(titles, key = { _, t -> t.ref.id.value }) { _, title ->
@@ -291,6 +393,7 @@ private fun TitleList(
                         val line = buildList {
                             title.detail?.let(::add)
                             title.year?.let { add(it.toString()) }
+                            title.runtimeMinutes?.let { add("${it}m") }
                             title.contentRating?.let(::add)
                         }.joinToString(" · ")
                         if (line.isNotEmpty()) {

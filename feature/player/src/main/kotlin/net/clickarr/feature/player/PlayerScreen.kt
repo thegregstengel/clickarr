@@ -17,6 +17,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ fun PlayerScreen(
     onOpenShell: () -> Unit,
     /** Root Back after mini-guide and overlay are closed: arm double-Back or open the shell. */
     onRootBack: (navigate: () -> Unit) -> Boolean = { navigate -> navigate(); true },
+    onOpenPrevue: () -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel(),
     showSurface: Boolean = true,
     manageLifecycle: Boolean = true,
@@ -66,19 +68,9 @@ fun PlayerScreen(
     val previousChannel by viewModel.previousChannel.collectAsState()
     val allChannels by viewModel.channels.collectAsState()
     PlayerSessionEffects(viewModel, manageLifecycle)
+    PlayerNavigationEffects(viewModel, sleepState, onRootBack, onOpenShell, onOpenPrevue)
     val videoShowing = tune.status == TuneStatus.Playing || tune.status == TuneStatus.Paused || activeFiller != null
     val backdrop = if (showSurface || !videoShowing) Color.Black else Color.Transparent
-    // Back arrives as a key on Fire OS but through the back dispatcher on newer Android (predictive back),
-    // so it is handled here rather than in the key map: close the stream panel, mini-guide, then overlay, then leave.
-    // Always consume Back: when sleep UI is up, wake/dismiss it. Leaving Back unhandled finishes the Activity
-    // straight to Google TV Home (especially after Leave + relaunch on API 30).
-    BackHandler {
-        if (sleepState != SleepGuard.State.Awake) {
-            viewModel.sleep.onInput()
-        } else if (!viewModel.handleBack()) {
-            onRootBack(onOpenShell)
-        }
-    }
     val parkFocus = remember { FocusRequester() }
     val gearFocus = remember { FocusRequester() }
     val transportFocus = remember { FocusRequester() }
@@ -178,6 +170,27 @@ fun PlayerScreen(
 }
 
 @Composable
+private fun PlayerNavigationEffects(
+    viewModel: PlayerViewModel,
+    sleepState: SleepGuard.State,
+    onRootBack: (navigate: () -> Unit) -> Boolean,
+    onOpenShell: () -> Unit,
+    onOpenPrevue: () -> Unit,
+) {
+    val currentOnOpenPrevue by rememberUpdatedState(onOpenPrevue)
+    LaunchedEffect(viewModel) {
+        viewModel.openPrevue.collect { currentOnOpenPrevue() }
+    }
+    BackHandler {
+        if (sleepState != SleepGuard.State.Awake) {
+            viewModel.sleep.onInput()
+        } else if (!viewModel.handleBack()) {
+            onRootBack(onOpenShell)
+        }
+    }
+}
+
+@Composable
 @Suppress("LongParameterList")
 private fun androidx.compose.foundation.layout.BoxScope.PlayerAuxiliaryLayers(
     viewModel: PlayerViewModel,
@@ -213,7 +226,9 @@ private fun androidx.compose.foundation.layout.BoxScope.PlayerAuxiliaryLayers(
     }
     TopLayers(notice, sleepState)
     if (digits.isNotEmpty() && !overlayVisible) {
-        val matched = digits.toIntOrNull()?.let { n -> allChannels.firstOrNull { it.number == n }?.name }
+        val matched = digits.toIntOrNull()?.let { n ->
+            if (n == 0) "Prevue Channel" else allChannels.firstOrNull { it.number == n }?.name
+        }
         DigitBadge(digits, matchedName = matched)
     }
     miniGuide?.let {

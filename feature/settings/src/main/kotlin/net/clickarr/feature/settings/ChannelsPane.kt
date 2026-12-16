@@ -2,15 +2,19 @@ package net.clickarr.feature.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +50,7 @@ import net.clickarr.core.common.AppTime
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelId
 import net.clickarr.core.model.Holiday
+import net.clickarr.data.StudioServer
 import net.clickarr.ui.design.ChannelIconMark
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
@@ -100,6 +105,7 @@ private fun ChannelEditor(
         Button(onClick = vm::refreshAllLineups) { Text("Refresh all lineups") }
     }
     message?.let { Caption(it) }
+    ChannelStudioCard()
     val refresh by vm.refreshInfo.collectAsState()
     Label("Keep lineups current")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -317,6 +323,79 @@ private fun DeleteChannelDialog(name: String, onConfirm: () -> Unit, onDismiss: 
 private const val DRAG_STEP = 48f
 private val DIALOG_WIDTH = 560.dp
 private const val SCRIM_ALPHA = 0.85f
+private const val STUDIO_BORDER_ALPHA = 0.55f
+private const val STUDIO_PILL_BG_ALPHA = 0.16f
+private const val STUDIO_PILL_BORDER_ALPHA = 0.55f
+
+/** Opt-in LAN Channel Studio launcher card; stays alive after leaving Settings until stopped or 30m idle. */
+@Composable
+private fun ChannelStudioCard(vm: StudioViewModel = hiltViewModel()) {
+    val state by vm.state.collectAsState()
+    val running = state as? StudioServer.State.Running
+    val shape = RoundedCornerShape(ClickarrDimens.RadiusCard)
+    val borderColor = if (running != null) {
+        ClickarrColors.AccentPrimary.copy(alpha = STUDIO_BORDER_ALPHA)
+    } else {
+        ClickarrColors.BgCellBorder
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(ClickarrColors.BgPanel)
+            .border(1.5.dp, borderColor, shape)
+            .padding(ClickarrDimens.CardPadding),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Channel Studio (Phone & Laptop)", style = ClickarrTextStyles.RowTitle)
+            if (running != null) {
+                val pillShape = RoundedCornerShape(ClickarrDimens.RadiusBadge)
+                Row(
+                    Modifier
+                        .clip(pillShape)
+                        .background(ClickarrColors.StatusOk.copy(alpha = STUDIO_PILL_BG_ALPHA))
+                        .border(1.dp, ClickarrColors.StatusOk.copy(alpha = STUDIO_PILL_BORDER_ALPHA), pillShape)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(ClickarrColors.StatusOk))
+                    Text("LIVE · 30 min idle timeout", style = ClickarrTextStyles.Caption, color = ClickarrColors.StatusOk)
+                }
+            }
+        }
+        Caption("Manage channels, badges, dayparts, and groups from any phone or laptop on your Wi-Fi.")
+        when (val current = state) {
+            StudioServer.State.Stopped -> Unit
+            is StudioServer.State.Running -> {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(ClickarrDimens.RadiusCell))
+                        .background(ClickarrColors.BgCell)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Text(current.url, style = ClickarrTextStyles.ScreenTitle, color = ClickarrColors.AccentGlow)
+                }
+                Text(
+                    "Stays active while you watch TV until you stop it or 30 minutes of inactivity.",
+                    style = ClickarrTextStyles.Caption,
+                    color = ClickarrColors.TextMuted,
+                )
+            }
+            is StudioServer.State.Failed -> {
+                Text(current.message, style = ClickarrTextStyles.Caption, color = ClickarrColors.StatusWarn)
+            }
+        }
+        Button(onClick = vm::toggle) {
+            Text(if (running != null) "Stop Studio" else "Start Channel Studio")
+        }
+    }
+}
 
 @Composable
 private fun Caption(text: String) = Text(text, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary)

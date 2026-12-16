@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +31,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -103,14 +107,7 @@ private fun DetailsFields(d: EditorDraft, vm: EditorViewModel) {
     }
     Text("Channel number", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
     val firstIcon = remember { FocusRequester() }
-    val toIcons = Modifier.focusProperties { down = firstIcon }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = { vm.updateDraft { it.copy(number = (it.number - 1).coerceAtLeast(1)) } }, modifier = toIcons) {
-            Text("−")
-        }
-        Text(d.number.toString(), style = ClickarrTextStyles.ChannelNumber)
-        Button(onClick = { vm.updateDraft { it.copy(number = it.number + 1) } }, modifier = toIcons) { Text("+") }
-    }
+    ChannelNumberRow(d.number, firstIcon, vm)
     val numbers by vm.numbers.collectAsState()
     val owner = numbers.let { vm.numberOwner(d.number, d.editing) }
     Text(
@@ -162,6 +159,65 @@ private fun DetailsFields(d: EditorDraft, vm: EditorViewModel) {
     d.problem?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.StatusWarn) }
     DetailsActions(d, vm)
 }
+
+@Composable
+private fun ChannelNumberRow(number: Int, firstIcon: FocusRequester, vm: EditorViewModel) {
+    val toIcons = Modifier.focusProperties { down = firstIcon }
+    var numberText by remember { mutableStateOf(number.toString()) }
+    LaunchedEffect(number) {
+        if (numberText.toIntOrNull() != number) numberText = number.toString()
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(
+            onClick = { vm.updateDraft { it.copy(number = (it.number - 1).coerceAtLeast(MIN_CHANNEL_NUMBER)) } },
+            modifier = toIcons,
+        ) {
+            Text("−")
+        }
+        Box(
+            Modifier
+                .width(120.dp)
+                .background(ClickarrColors.BgCell, RoundedCornerShape(ClickarrDimens.RadiusCell))
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicTextField(
+                value = numberText,
+                onValueChange = { raw ->
+                    val digitsOnly = raw.filter(Char::isDigit).take(MAX_CHANNEL_DIGITS)
+                    numberText = digitsOnly
+                    val parsed = digitsOnly.toIntOrNull()
+                    if (parsed != null && parsed in MIN_CHANNEL_NUMBER..MAX_CHANNEL_NUMBER) {
+                        vm.updateDraft { it.copy(number = parsed) }
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                cursorBrush = SolidColor(ClickarrColors.AccentGlow),
+                textStyle = ClickarrTextStyles.ChannelNumber.copy(
+                    color = ClickarrColors.TextPrimary,
+                    textAlign = TextAlign.Center,
+                    fontFeatureSettings = ClickarrTextStyles.TABULAR_FIGURES,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor.number")
+                    .then(toIcons)
+                    .onFocusChanged { if (!it.isFocused && numberText.toIntOrNull() != number) numberText = number.toString() },
+            )
+        }
+        Button(
+            onClick = { vm.updateDraft { it.copy(number = (it.number + 1).coerceAtMost(MAX_CHANNEL_NUMBER)) } },
+            modifier = toIcons,
+        ) {
+            Text("+")
+        }
+    }
+}
+
+private const val MIN_CHANNEL_NUMBER = 1
+private const val MAX_CHANNEL_NUMBER = 9999
+private const val MAX_CHANNEL_DIGITS = 4
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

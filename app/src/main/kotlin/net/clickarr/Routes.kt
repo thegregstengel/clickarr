@@ -7,6 +7,7 @@ object Routes {
     const val EDITOR = "editor?channel={channel}"
     const val SUGGEST = "suggest"
     const val HOLIDAYS = "holidays"
+    const val PREVUE = "prevue"
 
     /** The shell on [tab] (guide, favorites, settings); [section] opens Settings on that pane. */
     fun shell(tab: String = "guide", section: String? = null) =
