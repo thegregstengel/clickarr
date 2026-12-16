@@ -10,7 +10,12 @@ import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelGroup
 import net.clickarr.core.model.ChannelGroupId
+import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.ChannelId
+import net.clickarr.core.model.ChannelSchedule
+import net.clickarr.core.model.DaypartBlock
+import net.clickarr.core.model.FillerConfig
+import net.clickarr.core.model.FillerMode
 import net.clickarr.core.model.DeviceId
 import net.clickarr.core.model.Holiday
 import net.clickarr.core.model.Household
@@ -278,5 +283,36 @@ class HouseholdReducerTest {
         after.favorites shouldBe emptySet()
         after.channels.map { it.id } shouldContainExactly listOf(b)
         after.groups.map { it.channelIds } shouldBe listOf(setOf(b), emptySet(), setOf(b))
+    }
+
+    @Test
+    fun `daypart and filler extra lineups are retained across cutovers and validated`() {
+        val chId = ChannelId("a")
+        val base = lineup(chId, "l-base")
+        val blockSnap = lineup(chId, "l-prime")
+        val fillerSnap = lineup(chId, "l-filler")
+        val ch = channel("a", 10).copy(
+            lineup = base.id,
+            icon = ChannelIcon.Badge("HBO", "Home Box", 0xFF8B5CF6),
+            schedule = ChannelSchedule(
+                timeZoneId = "UTC",
+                blocks = listOf(DaypartBlock("prime", "Prime", startMinute = 20 * 60, endMinute = 23 * 60, lineup = blockSnap.id)),
+            ),
+            filler = FillerConfig(mode = FillerMode.CUSTOM_POOL, poolLineup = fillerSnap.id),
+        )
+        // Missing extra lineups is rejected.
+        reducer.apply(empty, Command.CreateChannel(ch, base), now)
+            .shouldBeInstanceOf<Outcome.Failure>().error.shouldBeInstanceOf<ClickarrError.Invalid>()
+
+        // Providing extra lineups succeeds and retains all three snapshots after cutover pruning.
+        val created = empty.apply(Command.CreateChannel(ch, base, extraLineups = listOf(blockSnap, fillerSnap)))
+        created.lineups.map { it.id }.toSet() shouldBe setOf(base.id, blockSnap.id, fillerSnap.id)
+        reducer.validateState(created) shouldBe null
+
+        // Invalid timezone or oversized badge code is rejected.
+        val badTz = ch.copy(schedule = ChannelSchedule(timeZoneId = "Not/A_Zone"))
+        reducer.validateState(created.copy(channels = listOf(badTz))).shouldBeInstanceOf<ClickarrError.Invalid>()
+        val badBadge = ch.copy(icon = ChannelIcon.Badge("TOOLONGCODE", "Label", 0L))
+        reducer.validateState(created.copy(channels = listOf(badBadge))).shouldBeInstanceOf<ClickarrError.Invalid>()
     }
 }

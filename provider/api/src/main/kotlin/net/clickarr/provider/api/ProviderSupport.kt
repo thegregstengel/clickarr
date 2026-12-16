@@ -7,13 +7,16 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.LocalDate
 import net.clickarr.core.common.Outcome
+import net.clickarr.core.model.Episode
 import net.clickarr.core.model.MediaFilter
 import net.clickarr.core.model.MediaItem
 import net.clickarr.core.model.MediaRef
 import net.clickarr.core.model.Movie
 import net.clickarr.core.model.Playable
 import net.clickarr.core.model.ProgrammingSource
+import net.clickarr.core.model.Season
 import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
 import net.clickarr.core.model.decadeSet
 
 /** Helpers every provider needs: paging to the end, gathering per-item results, and evaluating a [MediaFilter]. */
@@ -131,7 +134,11 @@ suspend fun <T : Playable> MediaProvider.applyExclusionCollections(
     }
 }
 
-private fun MediaItem.studioOrNull(): String? = (this as? Movie)?.studio ?: (this as? Show)?.studio
+private fun MediaItem.studioOrNull(): String? = when (this) {
+    is Movie -> studio
+    is Show -> studio
+    is Episode, is Season, is Video -> null
+}
 
 private fun String?.matchesAny(wanted: Set<String>): Boolean {
     val value = this?.trim().orEmpty()

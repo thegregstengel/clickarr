@@ -79,11 +79,19 @@ data class PairCompleteResponse(
 sealed interface Command {
     @Serializable
     @SerialName("createChannel")
-    data class CreateChannel(val channel: Channel, val lineup: LineupSnapshot) : Command
+    data class CreateChannel(
+        val channel: Channel,
+        val lineup: LineupSnapshot,
+        val extraLineups: List<LineupSnapshot>? = null,
+    ) : Command
 
     @Serializable
     @SerialName("updateChannel")
-    data class UpdateChannel(val channel: Channel, val lineup: LineupSnapshot? = null) : Command
+    data class UpdateChannel(
+        val channel: Channel,
+        val lineup: LineupSnapshot? = null,
+        val extraLineups: List<LineupSnapshot>? = null,
+    ) : Command
 
     @Serializable
     @SerialName("deleteChannel")

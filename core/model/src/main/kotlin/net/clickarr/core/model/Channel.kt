@@ -28,6 +28,11 @@ sealed interface ChannelIcon {
     @Serializable
     @SerialName("art")
     data class Art(val ref: ArtworkRef) : ChannelIcon
+
+    /** A broadcast network badge (e.g. "MTV", "HBO", "80s") shown in the guide and corner bug. */
+    @Serializable
+    @SerialName("badge")
+    data class Badge(val code: String, val label: String, val accentHex: Long) : ChannelIcon
 }
 
 /**
@@ -136,6 +141,102 @@ data class Channel(
     val pendingLineup: LineupSnapshotId? = null,
     val pendingAt: Instant? = null,
     val enabled: Boolean = true,
+    /** Optional daypart time blocks and fixed-time appointment overrides. */
+    val schedule: ChannelSchedule? = null,
+    /** Optional gap-filler settings; null inherits the device default. */
+    val filler: FillerConfig? = null,
+)
+
+/** All lineup snapshot ids referenced by this channel (base, pending, daypart blocks, and filler pool). */
+fun Channel.referencedLineups(): Set<LineupSnapshotId> = buildSet {
+    add(lineup)
+    pendingLineup?.let(::add)
+    schedule?.blocks?.forEach { block -> block.lineup?.let(::add) }
+    filler?.poolLineup?.let(::add)
+}
+
+/** How a channel fills the gap between a program's [Airing.contentEnd] and its padded [Airing.end]. */
+@Serializable
+enum class FillerMode {
+    /** Show the animated "Up Next" promo card during gaps. */
+    PROMO_CARD,
+    /** Play server trailers during gaps when available, falling back to the promo card. */
+    TRAILERS,
+    /** Play short clips from [FillerConfig.poolLineup] (bumpers, commercials, music videos) during gaps. */
+    CUSTOM_POOL,
+    /** Show no promo card or filler video during gaps. */
+    OFF,
+}
+
+/** Per-channel gap filler configuration. */
+@Serializable
+data class FillerConfig(
+    val mode: FillerMode = FillerMode.PROMO_CARD,
+    val poolSource: ProgrammingSource? = null,
+    val poolLineup: LineupSnapshotId? = null,
+    val includeTrailers: Boolean = false,
+)
+
+/**
+ * A recurring local-time daypart block on a channel.
+ * [startMinute] and [endMinute] are minutes since local midnight in [ChannelSchedule.timeZoneId],
+ * in `0..1440` with `startMinute < endMinute`. Overnight blocks are split across midnight.
+ */
+@Serializable
+data class DaypartBlock(
+    val id: String,
+    val label: String,
+    /** Days of the week this block is active; empty means every day. */
+    val days: Set<DayOfWeek> = emptySet(),
+    val startMinute: Int,
+    val endMinute: Int,
+    val source: ProgrammingSource? = null,
+    val lineup: LineupSnapshotId? = null,
+    val order: OrderingMode = OrderingMode.SHUFFLE,
+    val slotRounding: Duration? = null,
+    /** Optional group/show-id whitelist when reusing the channel's main lineup without a separate snapshot. */
+    val groupFilter: Set<String> = emptySet(),
+) {
+    init {
+        require(id.isNotBlank()) { "DaypartBlock id cannot be blank" }
+        require(startMinute in 0 until MINUTES_PER_DAY) { "startMinute must be in 0..1439" }
+        require(endMinute in 1..MINUTES_PER_DAY && endMinute > startMinute) {
+            "endMinute must be in (startMinute+1)..1440"
+        }
+    }
+
+    companion object {
+        const val MINUTES_PER_DAY: Int = 1_440
+    }
+}
+
+/**
+ * A fixed-time special event (Friday Movie Night, marathon, premiere) that takes precedence over
+ * daypart blocks and the base cyclic schedule during `[start, end)`.
+ */
+@Serializable
+data class AppointmentOverride(
+    val id: String,
+    val label: String,
+    val start: Instant,
+    val end: Instant,
+    val entry: LineupEntry,
+) {
+    init {
+        require(id.isNotBlank()) { "AppointmentOverride id cannot be blank" }
+        require(end > start) { "AppointmentOverride end must be after start" }
+    }
+}
+
+/**
+ * Optional broadcast schedule layered on top of a channel's base cyclic lineup.
+ * Precedence: [overrides] > matching [blocks] (in [timeZoneId]) > base cyclic lineup.
+ */
+@Serializable
+data class ChannelSchedule(
+    val timeZoneId: String,
+    val blocks: List<DaypartBlock> = emptyList(),
+    val overrides: List<AppointmentOverride> = emptyList(),
 )
 
 @Serializable

@@ -36,15 +36,15 @@ import kotlin.time.Duration
 import kotlinx.datetime.Instant
 import net.clickarr.core.common.AppTime
 import net.clickarr.core.model.Airing
-import net.clickarr.core.model.ChannelIcon
+import net.clickarr.core.model.ArtworkRef
 import net.clickarr.playback.core.TuneState
 import net.clickarr.playback.core.TuneStatus
 import net.clickarr.provider.api.StreamDelivery
+import net.clickarr.ui.design.ChannelIconMark
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrLogoPill
 import net.clickarr.ui.design.ClickarrTextStyles
-import net.clickarr.ui.design.GlyphIcon
 import net.clickarr.ui.design.clickarrFocusable
 import net.clickarr.ui.design.R as DesignR
 
@@ -56,11 +56,12 @@ fun ChannelOverlay(
     digits: String,
     captionsOn: Boolean = false,
     sleepInMinutes: Long? = null,
-    streamGear: StreamGearBinding? = null,
-    transport: TransportBinding? = null,
+    controls: OverlayControls? = null,
 ) {
     val channel = state.channel ?: return
-    val airing = state.airing
+    val streamGear = controls?.gear
+    val transport = controls?.transport
+    val artUrl: (ArtworkRef) -> String? = controls?.artUrl ?: { null }
     Box(
         Modifier
             .fillMaxSize()
@@ -86,7 +87,7 @@ fun ChannelOverlay(
                 streamGear?.let { StreamGear(it, if (showTransport) transport?.primary else null) }
             }
             Spacer(Modifier.width(20.dp))
-            NowPlayingColumn(state, now, showTransport, transport, streamGear?.focus)
+            NowPlayingColumn(state, now, showTransport, transport, streamGear?.focus, artUrl)
             state.next?.let { UpNextCard(it) }
         }
     }
@@ -99,13 +100,17 @@ private fun RowScope.NowPlayingColumn(
     showTransport: Boolean,
     transport: TransportBinding?,
     gearFocus: FocusRequester?,
+    artUrl: (ArtworkRef) -> String?,
 ) {
     val airing = state.airing
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            (state.channel?.icon as? ChannelIcon.Glyph)?.let {
-                GlyphIcon(it.name, 22.dp, tint = ClickarrColors.TextSecondary)
-            }
+            ChannelIconMark(
+                icon = state.channel?.icon,
+                size = 24.dp,
+                tint = ClickarrColors.TextSecondary,
+                artContent = { ref -> ChannelArtLogo(ref, artUrl) },
+            )
             val name = state.channel?.name.orEmpty().uppercase()
             Text(name, style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextSecondary)
             state.delivery?.let { DeliveryBadge(it) }

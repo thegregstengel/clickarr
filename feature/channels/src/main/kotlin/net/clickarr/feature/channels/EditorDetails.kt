@@ -39,16 +39,23 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
 import kotlin.time.Duration.Companion.minutes
+import net.clickarr.core.common.AppTime
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelIcon
+import net.clickarr.core.model.ChannelSchedule
+import net.clickarr.core.model.DaypartBlock
 import net.clickarr.core.model.EpisodeRuns
+import net.clickarr.core.model.FillerConfig
+import net.clickarr.core.model.FillerMode
 import net.clickarr.core.model.OrderingMode
 import net.clickarr.core.model.ProgrammingSource
+import net.clickarr.ui.design.ChannelBadgePill
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrGlyphs
 import net.clickarr.ui.design.ClickarrTextStyles
 import net.clickarr.ui.design.GlyphIcon
+import net.clickarr.ui.design.NetworkBadges
 
 /** The form is taller than a 1080p screen once the icon row is in; the focused control scrolls into view. */
 @Composable
@@ -111,8 +118,10 @@ private fun DetailsFields(d: EditorDraft, vm: EditorViewModel) {
         style = ClickarrTextStyles.Caption,
         color = if (owner == null) ClickarrColors.TextMuted else ClickarrColors.StatusWarn,
     )
+    Text("Network badge", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
+    BadgePicker(d.icon, firstIcon) { icon -> vm.updateDraft { it.copy(icon = icon) } }
     Text("Icon", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
-    IconPicker(d.icon, firstIcon) { icon -> vm.updateDraft { it.copy(icon = icon) } }
+    IconPicker(d.icon) { icon -> vm.updateDraft { it.copy(icon = icon) } }
     Text("Order", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         EditorChip("In order", d.order == OrderingMode.SEQUENTIAL) {
@@ -148,6 +157,8 @@ private fun DetailsFields(d: EditorDraft, vm: EditorViewModel) {
         EditorChip("30 min", d.rounding == 30.minutes) { vm.updateDraft { it.copy(rounding = 30.minutes) } }
         EditorChip("1 hour", d.rounding == 60.minutes) { vm.updateDraft { it.copy(rounding = 60.minutes) } }
     }
+    FillerPicker(d.filler) { filler -> vm.updateDraft { it.copy(filler = filler) } }
+    SchedulePicker(d.schedule) { schedule -> vm.updateDraft { it.copy(schedule = schedule) } }
     d.problem?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.StatusWarn) }
     DetailsActions(d, vm)
 }
@@ -237,17 +248,39 @@ private fun restartHint(editing: Channel): String = if (editing.source is Progra
     "Starts this channel at the first item right now, on every TV tuned to it."
 }
 
+/** Broadcast network badges (MTV, HBO, 80s, SCI-FI, etc.) stamped into the guide and corner bug. */
+@Composable
+private fun BadgePicker(selected: ChannelIcon?, first: FocusRequester, onPick: (ChannelIcon?) -> Unit) {
+    val currentCode = (selected as? ChannelIcon.Badge)?.code
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(NetworkBadges.all, key = { it.code }) { badge ->
+            val mod = if (badge == NetworkBadges.all.first()) {
+                Modifier.width(126.dp).focusRequester(first)
+            } else {
+                Modifier.width(126.dp)
+            }
+            ListItem(
+                selected = currentCode == badge.code,
+                onClick = { onPick(badge) },
+                headlineContent = { ChannelBadgePill(badge, 26.dp) },
+                supportingContent = { Text(badge.label, style = ClickarrTextStyles.Caption, maxLines = 1) },
+                modifier = mod,
+            )
+        }
+    }
+}
+
 /** The Lucide palette as a row of square chips; the first chip is "no icon" (design language 1.6). */
 @Composable
-private fun IconPicker(selected: ChannelIcon?, first: FocusRequester, onPick: (ChannelIcon?) -> Unit) {
+private fun IconPicker(selected: ChannelIcon?, onPick: (ChannelIcon?) -> Unit) {
     val current = (selected as? ChannelIcon.Glyph)?.name
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             ListItem(
-                selected = current == null,
+                selected = selected == null,
                 onClick = { onPick(null) },
                 headlineContent = { Text("None", style = ClickarrTextStyles.Caption) },
-                modifier = Modifier.width(96.dp).focusRequester(first),
+                modifier = Modifier.width(96.dp),
             )
         }
         items(ClickarrGlyphs.all, key = { it.name }) { g ->
@@ -260,6 +293,97 @@ private fun IconPicker(selected: ChannelIcon?, first: FocusRequester, onPick: (C
             )
         }
     }
+}
+
+@Composable
+private fun FillerPicker(filler: FillerConfig?, onPick: (FillerConfig?) -> Unit) {
+    Text("Gap filler", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        EditorChip("Default", filler == null) { onPick(null) }
+        EditorChip("Trailers", filler?.mode == FillerMode.TRAILERS) {
+            onPick(FillerConfig(mode = FillerMode.TRAILERS))
+        }
+        EditorChip("Promo card", filler?.mode == FillerMode.PROMO_CARD) {
+            onPick(FillerConfig(mode = FillerMode.PROMO_CARD))
+        }
+        EditorChip("Off", filler?.mode == FillerMode.OFF) {
+            onPick(FillerConfig(mode = FillerMode.OFF))
+        }
+    }
+    Text(
+        "What plays in the gap between padded programs. Default follows Settings, Playback.",
+        style = ClickarrTextStyles.Caption,
+        color = ClickarrColors.TextMuted,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SchedulePicker(schedule: ChannelSchedule?, onPick: (ChannelSchedule?) -> Unit) {
+    val hasDayparts = schedule != null && schedule.blocks.isNotEmpty()
+    Text("Broadcast schedule", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        EditorChip("24/7 Cyclic", !hasDayparts) { onPick(null) }
+        EditorChip("Daypart preset", hasDayparts) {
+            if (!hasDayparts) onPick(defaultDaypartSchedule(AppTime.zone.id))
+        }
+    }
+    if (hasDayparts && schedule != null) {
+        Text(
+            "4 broadcast dayparts (${schedule.timeZoneId}). Select any block to toggle Shuffle vs In order.",
+            style = ClickarrTextStyles.Caption,
+            color = ClickarrColors.TextMuted,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DAYPART_PRESETS.forEach { (ids, label, defaultOrder) ->
+                val activeOrder = schedule.blocks.firstOrNull { it.id in ids }?.order ?: defaultOrder
+                val orderLabel = if (activeOrder == OrderingMode.SHUFFLE) "Shuffle" else "In order"
+                ListItem(
+                    selected = activeOrder == OrderingMode.SHUFFLE,
+                    onClick = { onPick(toggleDaypartOrder(schedule, ids)) },
+                    headlineContent = { Text(label, style = ClickarrTextStyles.Caption) },
+                    supportingContent = { Text(orderLabel, style = ClickarrTextStyles.Caption, color = ClickarrColors.TextSecondary) },
+                    modifier = Modifier.width(236.dp),
+                )
+            }
+        }
+    } else {
+        Text(
+            "Daypart preset splits the day into Morning, Afternoon, Prime Time, and Late Night blocks with independent shuffles.",
+            style = ClickarrTextStyles.Caption,
+            color = ClickarrColors.TextMuted,
+        )
+    }
+}
+
+private val DAYPART_PRESETS = listOf(
+    Triple(setOf("morning"), "Morning (06–12)", OrderingMode.SHUFFLE),
+    Triple(setOf("afternoon"), "Afternoon (12–18)", OrderingMode.SHUFFLE),
+    Triple(setOf("primetime"), "Prime Time (18–23)", OrderingMode.SEQUENTIAL),
+    Triple(setOf("latenight-pm", "latenight-am"), "Late Night (23–06)", OrderingMode.SHUFFLE),
+)
+
+private fun defaultDaypartSchedule(timeZoneId: String): ChannelSchedule = ChannelSchedule(
+    timeZoneId = timeZoneId,
+    blocks = listOf(
+        DaypartBlock(id = "morning", label = "Morning", startMinute = 360, endMinute = 720, order = OrderingMode.SHUFFLE),
+        DaypartBlock(id = "afternoon", label = "Afternoon", startMinute = 720, endMinute = 1_080, order = OrderingMode.SHUFFLE),
+        DaypartBlock(id = "primetime", label = "Prime Time", startMinute = 1_080, endMinute = 1_380, order = OrderingMode.SEQUENTIAL),
+        DaypartBlock(id = "latenight-pm", label = "Late Night", startMinute = 1_380, endMinute = 1_440, order = OrderingMode.SHUFFLE),
+        DaypartBlock(id = "latenight-am", label = "Late Night", startMinute = 0, endMinute = 360, order = OrderingMode.SHUFFLE),
+    ),
+)
+
+private fun toggleDaypartOrder(schedule: ChannelSchedule, blockIds: Set<String>): ChannelSchedule {
+    val updated = schedule.blocks.map { block ->
+        if (block.id in blockIds) {
+            val next = if (block.order == OrderingMode.SHUFFLE) OrderingMode.SEQUENTIAL else OrderingMode.SHUFFLE
+            block.copy(order = next)
+        } else {
+            block
+        }
+    }
+    return schedule.copy(blocks = updated)
 }
 
 private val RUN_CHOICES = listOf(

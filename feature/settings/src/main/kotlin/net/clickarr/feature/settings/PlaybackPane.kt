@@ -36,6 +36,7 @@ internal fun PlaybackPane(vm: PlaybackSettingsViewModel = hiltViewModel()) {
         "On channels with 15, 30, or 60-minute slots, the gap before the next program shows its backdrop, time, and " +
             "synopsis with the show's theme music, all from what your server already has. Or a plain countdown.",
     )
+    BroadcastIdentityBlock(vm)
     val captions by vm.captions.collectAsState()
     PaneLabel("Captions")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -104,6 +105,49 @@ internal fun WatchReportingBlock(server: String, vm: PlaybackSettingsViewModel =
             else -> "An episode is marked watched once this TV has played most of it in one sitting. Tuning in for the last five minutes " +
                 "does not count, and nothing lands in Continue Watching."
         },
+    )
+}
+
+@Composable
+private fun BroadcastIdentityBlock(vm: PlaybackSettingsViewModel) {
+    val watermark by vm.watermarkMode.collectAsState()
+    PaneLabel("Station bug watermark")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PaneChip("Fade", selected = watermark == DevicePrefs.WATERMARK_FADE) {
+            vm.setWatermarkMode(DevicePrefs.WATERMARK_FADE)
+        }
+        PaneChip("Always", selected = watermark == DevicePrefs.WATERMARK_ALWAYS) {
+            vm.setWatermarkMode(DevicePrefs.WATERMARK_ALWAYS)
+        }
+        PaneChip("Off", selected = watermark == DevicePrefs.WATERMARK_OFF) {
+            vm.setWatermarkMode(DevicePrefs.WATERMARK_OFF)
+        }
+    }
+    PaneCaption(
+        when (watermark) {
+            DevicePrefs.WATERMARK_ALWAYS ->
+                "Keeps a translucent network badge and channel number in the bottom-right corner while watching."
+            DevicePrefs.WATERMARK_OFF -> "Never shows a corner station watermark over video."
+            else -> "Shows the station bug for 12 seconds after tuning or when a new program begins, then fades out."
+        },
+    )
+    val chyrons by vm.mtvChyrons.collectAsState()
+    PaneLabel("Broadcast lower-third chyrons")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PaneChip("On", selected = chyrons) { vm.setMtvChyrons(true) }
+        PaneChip("Off", selected = !chyrons) { vm.setMtvChyrons(false) }
+    }
+    PaneCaption(
+        "Slides an MTV-style lower-third title card into the bottom-left during the first and last 10 seconds of a program.",
+    )
+    val trailers by vm.fillerTrailers.collectAsState()
+    PaneLabel("Play trailers between programs")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PaneChip("On", selected = trailers) { vm.setFillerTrailers(true) }
+        PaneChip("Off", selected = !trailers) { vm.setFillerTrailers(false) }
+    }
+    PaneCaption(
+        "Plays trailers from your server during gaps between padded programs before showing the Coming up next card.",
     )
 }
 

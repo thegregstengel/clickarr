@@ -3,8 +3,10 @@ package net.clickarr.feature.channels
 import kotlin.time.Duration
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelIcon
+import net.clickarr.core.model.ChannelSchedule
 import net.clickarr.core.model.Collection
 import net.clickarr.core.model.EpisodeRuns
+import net.clickarr.core.model.FillerConfig
 import net.clickarr.core.model.Library
 import net.clickarr.core.model.MediaFilter
 import net.clickarr.core.model.MediaRef
@@ -100,6 +102,7 @@ sealed interface EditorStep {
     data object Closed : EditorStep
 }
 
+@Suppress("LongParameterList")
 data class EditorDraft(
     val source: ProgrammingSource,
     val suggestedName: String,
@@ -109,6 +112,8 @@ data class EditorDraft(
     val rounding: Duration? = null,
     val icon: ChannelIcon? = null,
     val runs: EpisodeRuns? = null,
+    val filler: FillerConfig? = null,
+    val schedule: ChannelSchedule? = null,
     /** Set when editing an existing channel. */
     val editing: Channel? = null,
     /** Why the last Save did not go through, shown by the form. */

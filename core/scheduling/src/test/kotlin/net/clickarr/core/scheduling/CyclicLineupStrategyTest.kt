@@ -264,6 +264,6 @@ class CyclicLineupStrategyTest {
         // Direct jump 100,000 cycles ahead stays O(1) and identical across instances.
         val farAt = anchor + (cycleLen * 100_000) + 12.minutes
         a.airingAt(ch, l, farAt) shouldBe b.airingAt(ch, l, farAt)
-        SCHEDULER_VERSION shouldBe 3
+        SCHEDULER_VERSION shouldBe 4
     }
 }

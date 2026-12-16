@@ -119,7 +119,8 @@ class DiagnosticsViewModel @Inject constructor(
         }
         val channelBlocks = channels.all().map { ch ->
             val lineup = channels.lineup(ch.lineup)
-            val airing = lineup?.let { strategy.airingAt(ch, it, now) }
+            val extras = channels.extraLineups(ch)
+            val airing = lineup?.let { strategy.airingAt(ch, it, now, extras) }
             val lines = buildList {
                 val hash = lineup?.contentHash?.take(12) ?: "-"
                 add("lineup ${ch.lineup.value.take(8)} entries=${lineup?.entries?.size ?: 0} hash=$hash")

@@ -59,6 +59,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
@@ -73,20 +74,21 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.tv.material3.Button
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.datetime.Instant
 import net.clickarr.core.common.AppTime
 import net.clickarr.core.model.Airing
+import net.clickarr.core.model.ArtworkRef
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelGroupId
-import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.ChannelId
+import net.clickarr.ui.design.ChannelIconMark
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrTextStyles
-import net.clickarr.ui.design.GlyphIcon
 import net.clickarr.ui.design.clickarrFocusable
 
 private val CHANNEL_COLUMN = 288.dp
@@ -145,6 +147,7 @@ fun GuideScreen(
                     GuideFilter.All, GuideFilter.Favorites -> viewModel.toggleFavorite(ch.id)
                 }
             },
+            artUrl = viewModel::artUrl,
         )
     }
     val pane = GuidePane(focused, preview, details, liveInsetActive, onVideoInsetBounds)
@@ -177,6 +180,7 @@ private data class GuideActions(
     val onDetails: (Pair<Channel, Airing>?) -> Unit,
     val onTune: (Channel) -> Unit,
     val onToggleChannel: (Channel) -> Unit,
+    val artUrl: (ArtworkRef) -> String?,
 )
 
 @Composable
@@ -447,7 +451,7 @@ private fun GuideRow(
             },
             onEnter = onEnter,
             onRowFocused = { scope.launch { grid.listState.ensureRowVisible(rowIndex) } },
-            onToggleChannel = { actions.onToggleChannel(row.channel) },
+            actions = actions,
         )
         Box(Modifier.fillMaxSize().clipToBounds()) {
             Layout(
@@ -519,7 +523,7 @@ private fun ChannelCell(
     modifier: Modifier,
     onEnter: () -> Unit,
     onRowFocused: () -> Unit,
-    onToggleChannel: () -> Unit,
+    actions: GuideActions,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Row(
@@ -540,7 +544,7 @@ private fun ChannelCell(
             }
             .onKeyEvent { e ->
                 val select = e.type == KeyEventType.KeyDown && (e.key == Key.DirectionCenter || e.key == Key.Enter)
-                if (select) onToggleChannel()
+                if (select) actions.onToggleChannel(channel)
                 select
             }
             .focusable(interactionSource = interaction)
@@ -560,7 +564,21 @@ private fun ChannelCell(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        (channel.icon as? ChannelIcon.Glyph)?.let { GlyphIcon(it.name, 28.dp, Modifier.padding(start = 8.dp)) }
+        ChannelIconMark(
+            icon = channel.icon,
+            size = 28.dp,
+            modifier = Modifier.padding(start = 8.dp),
+            artContent = { ref ->
+                actions.artUrl(ref)?.let { url ->
+                    AsyncImage(
+                        model = url,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            },
+        )
         Text(
             when {
                 badge.isGroup -> "×"
@@ -670,16 +688,24 @@ private fun DetailsCard(
                     .padding(ClickarrDimens.CardPadding),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    "${channel.number}  ${channel.name.uppercase()}",
-                    style = ClickarrTextStyles.LabelAllCaps,
-                    color = ClickarrColors.TextSecondary,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ChannelIconMark(icon = channel.icon, size = 24.dp, tint = ClickarrColors.TextSecondary)
+                    Text(
+                        "${channel.number}  ${channel.name.uppercase()}",
+                        style = ClickarrTextStyles.LabelAllCaps,
+                        color = ClickarrColors.TextSecondary,
+                    )
+                }
                 Text(airing.entry.title, style = ClickarrTextStyles.ProgramTitle, maxLines = 2)
-                airing.entry.subtitle?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary) }
+                val subtitle = airing.entry.subtitle ?: preview?.artist
+                subtitle?.let { Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextSecondary) }
                 Text(
                     listOfNotNull(
                         "${timeOfDay(airing.start)} – ${timeOfDay(airing.end)}",
+                        preview?.artist?.takeIf { it != subtitle },
                         previewReleaseLabel(preview),
                         preview?.contentRating,
                     ).joinToString("  ·  "),

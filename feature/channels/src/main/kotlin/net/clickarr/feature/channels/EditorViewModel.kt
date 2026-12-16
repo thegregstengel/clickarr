@@ -186,7 +186,19 @@ class EditorViewModel @Inject constructor(
                 return@launch
             }
             _step.value = EditorStep.Details(
-                EditorDraft(c.source, c.name, c.name, c.number, c.order, c.slotRounding, c.icon, c.runs, editing = c),
+                EditorDraft(
+                    source = c.source,
+                    suggestedName = c.name,
+                    name = c.name,
+                    number = c.number,
+                    order = c.order,
+                    rounding = c.slotRounding,
+                    icon = c.icon,
+                    runs = c.runs,
+                    filler = c.filler,
+                    schedule = c.schedule,
+                    editing = c,
+                ),
             )
         }
     }
@@ -324,7 +336,17 @@ class EditorViewModel @Inject constructor(
         viewModelScope.launch {
             val r = d.editing?.let { c ->
                 EditorSelectionsOps.persistEdit(repository, c, d, name, sourceChanged)
-            } ?: repository.create(d.number, name, d.source, d.order, d.rounding, d.icon, d.runs)
+            } ?: repository.create(
+                number = d.number,
+                name = name,
+                source = d.source,
+                order = d.order,
+                slotRounding = d.rounding,
+                icon = d.icon,
+                runs = d.runs,
+                schedule = d.schedule,
+                filler = d.filler,
+            )
             _step.value = when (r) {
                 is Outcome.Success -> EditorStep.Saved(r.value.name, r.value.number)
                 is Outcome.Failure -> EditorStep.Failed(r.error.message)

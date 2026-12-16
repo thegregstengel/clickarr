@@ -1,6 +1,8 @@
 package net.clickarr.provider.plex
 
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Log
 import net.clickarr.core.common.Outcome
@@ -20,7 +22,8 @@ import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.ProviderKind
 import net.clickarr.core.model.ServerInfo
 import net.clickarr.core.model.Show
-import kotlin.time.Duration.Companion.milliseconds
+import net.clickarr.core.model.Video
+import net.clickarr.core.model.VideoKind
 import net.clickarr.provider.api.ArtworkSize
 import net.clickarr.provider.api.AudioOption
 import net.clickarr.provider.api.CaptionRequest
@@ -57,6 +60,7 @@ class PlexProvider(
     override val kind = ProviderKind.PLEX
     private val http = PlexHttp(client, identity) { token }
     private val map = PlexMapper(id)
+    private val libraryKinds = ConcurrentHashMap<MediaRef, LibraryKind>()
     private val base get() = server.baseUrl
 
     private fun url(path: String, vararg query: Pair<String, String?>) = PlexHttp.url(base, path, *query)
@@ -71,7 +75,9 @@ class PlexProvider(
         }
 
     override suspend fun libraries(): Outcome<List<Library>> =
-        http.get(url("/library/sections"), PlexResponse.serializer()).map { r -> r.container.directories.map(map::library) }
+        http.get(url("/library/sections"), PlexResponse.serializer()).map { r ->
+            r.container.directories.map(map::library).onEach { libraryKinds[it.ref] = it.kind }
+        }
 
     override suspend fun shows(library: MediaRef, page: Page): Outcome<PageOf<Show>> =
         http.pageOf(url("/library/sections/${library.id.value}/all", "type" to "2"), page, map::show)
@@ -79,10 +85,28 @@ class PlexProvider(
     override suspend fun movies(library: MediaRef, page: Page): Outcome<PageOf<Movie>> =
         http.pageOf(url("/library/sections/${library.id.value}/all", "type" to "1"), page, map::movie)
 
+    override suspend fun videos(library: MediaRef, page: Page): Outcome<PageOf<Video>> {
+        val defaultKind = when (libraryKinds[library]) {
+            LibraryKind.MUSIC_VIDEOS -> VideoKind.MUSIC_VIDEO
+            LibraryKind.HOME_VIDEOS -> VideoKind.HOME_VIDEO
+            else -> null
+        }
+        return http.pageOf(url("/library/sections/${library.id.value}/all"), page) { m ->
+            map.video(m, defaultKind ?: inferPlexVideoKind(m))
+        }
+    }
+
     override suspend fun episodes(show: MediaRef): Outcome<List<Episode>> =
         http.get(url("/library/metadata/${show.id.value}/allLeaves"), PlexResponse.serializer()).map { r ->
             r.container.metadata.filter { it.type == "episode" }.map(map::episode)
                 .sortedWith(compareBy({ it.seasonIndex }, { it.episodeIndex }))
+        }
+
+    override suspend fun trailers(item: MediaRef): Outcome<List<Video>> =
+        http.get(url("/library/metadata/${item.id.value}/extras"), PlexResponse.serializer()).map { r ->
+            r.container.metadata
+                .filter { isPlexTrailer(it, map) }
+                .map { map.video(it, VideoKind.TRAILER) }
         }
 
     override suspend fun collections(library: MediaRef): Outcome<List<Collection>> =
@@ -109,49 +133,15 @@ class PlexProvider(
 
     override suspend fun resolve(source: ProgrammingSource): Outcome<List<Playable>> = when (source) {
         is ProgrammingSource.Shows -> collectAllConcurrent(source.shows) { episodes(it) }
-        is ProgrammingSource.Library -> resolveLibrary(source)
+        is ProgrammingSource.Library -> resolvePlexLibrary(this, source)
         is ProgrammingSource.Collection ->
-            playablesFrom(url("/library/collections/${source.ref.id.value}/children"))
-        is ProgrammingSource.Playlist -> playablesFrom(url("/playlists/${source.ref.id.value}/items"))
+            plexPlayablesFrom(http, map, url("/library/collections/${source.ref.id.value}/children"), ::episodes)
+        is ProgrammingSource.Playlist ->
+            plexPlayablesFrom(http, map, url("/playlists/${source.ref.id.value}/items"), ::episodes)
         is ProgrammingSource.Explicit -> items(source.items).map { list -> list.filterIsInstance<Playable>() }
         is ProgrammingSource.Union -> collectAll(source.sources) { resolve(it) }.map { it.distinctBy { p -> p.ref } }
         is ProgrammingSource.RecentlyAdded -> resolveRecentlyAdded(http, map, base, source)
     }
-
-    private suspend fun resolveLibrary(source: ProgrammingSource.Library): Outcome<List<Playable>> {
-        val kind = libraries().flatMap { libs ->
-            libs.firstOrNull { it.ref == source.library }?.let { Outcome.Success(it.kind) }
-                ?: Outcome.Failure(ClickarrError.NotFound("Library ${source.library.id.value} not found"))
-        }
-        return kind.flatMap { k ->
-            when (k) {
-                LibraryKind.MOVIES -> allPages { movies(source.library, it) }
-                    .map { all -> all.filter { source.filter.matches(it) } }
-                    .flatMap { filtered -> applyExclusionCollections(filtered, source.filter.excludeCollections) }
-                LibraryKind.SHOWS -> allPages { shows(source.library, it) }.flatMap { all ->
-                    collectAllConcurrent(all.filter { source.filter.matches(it) }.map { it.ref }) { episodes(it) }
-                }.flatMap { episodes -> applyExclusionCollections(episodes, source.filter.excludeCollections) }
-                LibraryKind.OTHER -> Outcome.Success(emptyList())
-            }
-        }
-    }
-
-    /** A collection or playlist's children, in order: shows expand to episodes, movies and episodes pass through. */
-    private suspend fun playablesFrom(listUrl: okhttp3.HttpUrl): Outcome<List<Playable>> =
-        http.get(listUrl, PlexResponse.serializer()).flatMap { r ->
-            val out = ArrayList<Playable>()
-            for (m in r.container.metadata) {
-                if (m.type == "show") {
-                    when (val eps = episodes(map.ref(m.ratingKey))) {
-                        is Outcome.Success -> out += eps.value
-                        is Outcome.Failure -> return@flatMap eps
-                    }
-                } else {
-                    (map.item(m) as? Playable)?.let(out::add)
-                }
-            }
-            Outcome.Success(out)
-        }
 
     override suspend fun playbackSource(
         item: MediaRef,
@@ -233,7 +223,8 @@ class PlexProvider(
         "width" to size.width.toString(),
         "height" to size.height.toString(),
         "minSize" to "1",
-        "upscale" to "1",
+        "upscale" to if (size == ArtworkSize.LOGO) "0" else "1",
+        "format" to if (size == ArtworkSize.LOGO) "png" else null,
         "url" to ref.path,
         "X-Plex-Token" to token,
     ).toString()
@@ -253,6 +244,61 @@ class PlexProvider(
         url("/:/scrobble", "key" to item.id.value, "identifier" to "com.plexapp.plugins.library"),
     )
 
+}
+
+private suspend fun resolvePlexLibrary(
+    provider: PlexProvider,
+    source: ProgrammingSource.Library,
+): Outcome<List<Playable>> {
+    val kind = provider.libraries().flatMap { libs ->
+        libs.firstOrNull { it.ref == source.library }?.let { Outcome.Success(it.kind) }
+            ?: Outcome.Failure(ClickarrError.NotFound("Library ${source.library.id.value} not found"))
+    }
+    return kind.flatMap { k ->
+        when (k) {
+            LibraryKind.MOVIES -> allPages { provider.movies(source.library, it) }
+                .map { all -> all.filter { source.filter.matches(it) } }
+                .flatMap { filtered -> provider.applyExclusionCollections(filtered, source.filter.excludeCollections) }
+            LibraryKind.SHOWS -> allPages { provider.shows(source.library, it) }.flatMap { all ->
+                collectAllConcurrent(all.filter { source.filter.matches(it) }.map { it.ref }) { provider.episodes(it) }
+            }.flatMap { episodes -> provider.applyExclusionCollections(episodes, source.filter.excludeCollections) }
+            LibraryKind.MUSIC_VIDEOS, LibraryKind.HOME_VIDEOS -> allPages { provider.videos(source.library, it) }
+                .map { all -> all.filter { source.filter.matches(it) } }
+                .flatMap { filtered -> provider.applyExclusionCollections(filtered, source.filter.excludeCollections) }
+            LibraryKind.OTHER -> Outcome.Success(emptyList())
+        }
+    }
+}
+
+/** A collection or playlist's children, in order: shows expand to episodes, playables pass through. */
+private suspend fun plexPlayablesFrom(
+    http: PlexHttp,
+    map: PlexMapper,
+    listUrl: okhttp3.HttpUrl,
+    episodes: suspend (MediaRef) -> Outcome<List<Episode>>,
+): Outcome<List<Playable>> =
+    http.get(listUrl, PlexResponse.serializer()).flatMap { r ->
+        val out = ArrayList<Playable>()
+        for (m in r.container.metadata) {
+            if (m.type == "show") {
+                when (val eps = episodes(map.ref(m.ratingKey))) {
+                    is Outcome.Success -> out += eps.value
+                    is Outcome.Failure -> return@flatMap eps
+                }
+            } else {
+                (map.item(m) as? Playable)?.let(out::add)
+            }
+        }
+        Outcome.Success(out)
+    }
+
+private fun inferPlexVideoKind(m: PlexMetadata): VideoKind =
+    if (m.grandparentTitle != null) VideoKind.MUSIC_VIDEO else VideoKind.HOME_VIDEO
+
+private fun isPlexTrailer(m: PlexMetadata, map: PlexMapper): Boolean {
+    if (!m.type.equals("clip", ignoreCase = true)) return false
+    return m.subtype.equals("trailer", ignoreCase = true) ||
+        (m.subtype.isNullOrBlank() && map.runtime(m).isPositive())
 }
 
 internal fun DeviceProfile.canDirectPlay(media: PlexMedia): Boolean {

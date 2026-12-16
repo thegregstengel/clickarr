@@ -15,6 +15,7 @@ import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.ProviderKind
 import net.clickarr.core.model.ServerInfo
 import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
 
 /**
  * One connected media server, speaking only normalized types. Nothing outside provider:* may
@@ -36,8 +37,15 @@ interface MediaProvider {
 
     suspend fun movies(library: MediaRef, page: Page = Page.first()): Outcome<PageOf<Movie>>
 
+    /** Standalone videos (music videos, home videos) in a video library. */
+    suspend fun videos(library: MediaRef, page: Page = Page.first()): Outcome<PageOf<Video>> =
+        Outcome.Success(PageOf(emptyList(), page, 0))
+
     /** Every episode of a show across all seasons, in aired order. */
     suspend fun episodes(show: MediaRef): Outcome<List<net.clickarr.core.model.Episode>>
+
+    /** Local trailers associated with a movie or show. */
+    suspend fun trailers(item: MediaRef): Outcome<List<Video>> = Outcome.Success(emptyList())
 
     suspend fun collections(library: MediaRef): Outcome<List<Collection>>
 
@@ -106,6 +114,7 @@ enum class ArtworkSize(val width: Int, val height: Int) {
     THUMB(320, 180),
     POSTER(300, 450),
     BACKDROP(1920, 1080),
+    LOGO(400, 150),
 }
 
 enum class PlaybackState { PLAYING, PAUSED, STOPPED }

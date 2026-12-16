@@ -48,7 +48,7 @@ import net.clickarr.provider.api.StreamDelivery
  *
  * No Android here. The clock and player are injected so tests run on virtual time.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 class TuneController(
     private val strategy: ScheduleStrategy,
     private val lineups: suspend (LineupSnapshotId) -> LineupSnapshot?,
@@ -59,6 +59,7 @@ class TuneController(
     private val scope: CoroutineScope,
     private val config: TuneConfig = TuneConfig(),
     private val requests: TuneRequests = TuneRequests(),
+    private val extraLineupsFor: suspend (Channel) -> Map<LineupSnapshotId, LineupSnapshot> = { emptyMap() },
 ) {
     private val debounce get() = config.debounce
     private val driftInterval get() = config.driftInterval
@@ -309,22 +310,29 @@ class TuneController(
             _state.update { it.copy(status = TuneStatus.Unavailable("Channel has no lineup yet")) }
             return
         }
+        val extras = extraLineupsFor(channel)
         val now = clock.now()
-        val airing = strategy.airingAt(channel, lineup, now)
+        val airing = strategy.airingAt(channel, lineup, now, extras)
         if (airing == null) {
             _state.update { it.copy(status = TuneStatus.Unavailable("Nothing scheduled")) }
             return
         }
-        sessionJob = scope.launch { runAiring(channel, lineup, airing) }
+        sessionJob = scope.launch { runAiring(channel, lineup, extras, airing) }
     }
 
-    private suspend fun runAiring(initialChannel: Channel, initialLineup: LineupSnapshot, initialAiring: Airing) {
+    private suspend fun runAiring(
+        initialChannel: Channel,
+        initialLineup: LineupSnapshot,
+        initialExtras: Map<LineupSnapshotId, LineupSnapshot>,
+        initialAiring: Airing,
+    ) {
         var channel = initialChannel
         var lineup = initialLineup
+        var extras = initialExtras
         var airing: Airing? = initialAiring
         while (airing != null) {
             val current = airing
-            val next = strategy.next(channel, lineup, current)
+            val next = strategy.next(channel, lineup, current, extras)
             transcodeFallbackUsed = false
             val initialStatus = if (pausePending) TuneStatus.Paused else TuneStatus.Loading
             _state.update {
@@ -351,10 +359,11 @@ class TuneController(
             }
             waitForBoundary(current, next)
             releaseCurrent()
-            val advance = advanceAtBoundary(channel, lineup, next)
-            channel = advance.first
-            lineup = advance.second
-            airing = advance.third
+            val advance = advanceAtBoundary(channel, lineup, extras, next)
+            channel = advance.channel
+            lineup = advance.lineup
+            extras = advance.extras
+            airing = advance.airing
         }
         _state.update { it.copy(status = TuneStatus.Unavailable("End of schedule")) }
     }
@@ -389,20 +398,23 @@ class TuneController(
         }
     }
 
-    /** Re-read the channel at a boundary so a queued lineup cutover takes effect without retuning. */
+    /** Re-read the channel at a boundary so a queued lineup cutover or schedule edit takes effect without retuning. */
     private suspend fun advanceAtBoundary(
         channel: Channel,
         lineup: LineupSnapshot,
+        extras: Map<LineupSnapshotId, LineupSnapshot>,
         fallbackNext: Airing?,
-    ): Triple<Channel, LineupSnapshot, Airing?> {
+    ): BoundaryAdvance {
         val fresh = latestChannel(channel.id)
-        if (fresh != null && fresh.lineup != lineup.id) {
-            val nextLineup = lineups(fresh.lineup)
+        if (fresh != null && (fresh.lineup != lineup.id || fresh.schedule != channel.schedule)) {
+            val nextLineup = if (fresh.lineup != lineup.id) lineups(fresh.lineup) else lineup
             if (nextLineup != null) {
-                return Triple(fresh, nextLineup, strategy.airingAt(fresh, nextLineup, clock.now()))
+                val nextExtras = extraLineupsFor(fresh)
+                val nextAiring = strategy.airingAt(fresh, nextLineup, clock.now(), nextExtras)
+                return BoundaryAdvance(fresh, nextLineup, nextExtras, nextAiring)
             }
         }
-        return Triple(fresh ?: channel, lineup, fallbackNext)
+        return BoundaryAdvance(fresh ?: channel, lineup, extras, fallbackNext)
     }
 
     private suspend fun loadContent(
@@ -663,6 +675,13 @@ private suspend fun resolvePlaybackSource(
     }
     return first
 }
+
+private data class BoundaryAdvance(
+    val channel: Channel,
+    val lineup: LineupSnapshot,
+    val extras: Map<LineupSnapshotId, LineupSnapshot>,
+    val airing: Airing?,
+)
 
 private class PrewarmBuffer(private val scope: CoroutineScope) {
     private var airing: Airing? = null

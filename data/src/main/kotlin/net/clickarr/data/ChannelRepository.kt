@@ -8,36 +8,38 @@ import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.Instant
-import kotlinx.datetime.toLocalDateTime
-import kotlinx.datetime.toInstant
-import net.clickarr.core.common.AppTime
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Clock
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.common.flatMap
+import net.clickarr.core.database.CHANNEL_EXTRAS_PREFIX
 import net.clickarr.core.database.ClickarrDatabase
 import net.clickarr.core.database.FavoriteEntity
-import net.clickarr.core.database.toEntities
+import net.clickarr.core.database.channelExtrasKey
+import net.clickarr.core.database.parseChannelExtras
 import net.clickarr.core.database.toEntity
 import net.clickarr.core.database.toLineup
 import net.clickarr.core.database.toModel
+import net.clickarr.core.database.withExtras
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.ChannelId
-import net.clickarr.core.model.Episode
+import net.clickarr.core.model.ChannelSchedule
 import net.clickarr.core.model.EpisodeRuns
+import net.clickarr.core.model.FillerConfig
 import net.clickarr.core.model.Holiday
 import net.clickarr.core.model.LineupEntry
 import net.clickarr.core.model.LineupSnapshot
 import net.clickarr.core.model.LineupSnapshotId
 import net.clickarr.core.model.MediaRef
-import net.clickarr.core.model.Movie
 import net.clickarr.core.model.OrderingMode
-import net.clickarr.core.model.Playable
 import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.core.model.ProviderId
+import net.clickarr.core.model.referencedLineups
 import net.clickarr.core.scheduling.Lineups
 import net.clickarr.core.scheduling.ScheduleStrategy
 import net.clickarr.household.protocol.Command
@@ -59,9 +61,15 @@ class ChannelRepository @Inject constructor(
     /** Lineup snapshots are immutable by UUID, so caching them in memory makes tune-ins and guide rebuilds sub-millisecond. */
     private val lineupCache = LineupCache()
 
-    val channels: Flow<List<Channel>> = db.channels().observeAll().map { list -> list.map { it.toModel() } }
+    val channels: Flow<List<Channel>> = combine(
+        db.channels().observeAll(),
+        db.syncState().observeByPrefix(CHANNEL_EXTRAS_PREFIX),
+    ) { channelRows, extraRows ->
+        val extrasById = parseChannelExtras(extraRows)
+        channelRows.map { row -> row.toModel().withExtras(extrasById[row.id]) }
+    }.distinctUntilChanged()
 
-    suspend fun all(): List<Channel> = db.channels().all().map { it.toModel() }
+    suspend fun all(): List<Channel> = loadHydratedChannels(db)
 
     val favorites: Flow<Set<ChannelId>> = db.favorites().observeAll().map { ids -> ids.map(::ChannelId).toSet() }
 
@@ -79,13 +87,31 @@ class ChannelRepository @Inject constructor(
     /** Re-resolve every channel's source; changes cut over at each channel's next program boundary. */
     suspend fun refreshAll(): Int = all().count { refreshLineup(it.id, applyNow = false) is Outcome.Success }
 
-    suspend fun byId(id: ChannelId): Channel? = db.channels().byId(id.value)?.toModel()
+    suspend fun byId(id: ChannelId): Channel? = loadHydratedChannel(db, id)
 
     suspend fun lineup(id: LineupSnapshotId): LineupSnapshot? {
         lineupCache.get(id)?.let { return it }
         val snap = db.lineups().snapshot(id.value) ?: return null
         return toLineup(snap, db.lineups().entries(id.value)).also(lineupCache::put)
     }
+
+    /** Load all extra snapshots referenced by [channel] (pending, daypart blocks, filler pool), excluding its base lineup. */
+    suspend fun extraLineups(channel: Channel): Map<LineupSnapshotId, LineupSnapshot> {
+        val extraIds = channel.referencedLineups() - channel.lineup
+        if (extraIds.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<LineupSnapshotId, LineupSnapshot>(extraIds.size)
+        for (id in extraIds) {
+            lineup(id)?.let { result[id] = it }
+        }
+        return result
+    }
+
+    /** Resolve an auxiliary source (such as a daypart block or filler pool) into a frozen lineup snapshot. */
+    suspend fun resolveSnapshot(channelId: ChannelId, source: ProgrammingSource): Outcome<LineupSnapshot> =
+        resolveEntries(source).flatMap { entries ->
+            if (entries.isEmpty()) return@flatMap Outcome.Failure(ClickarrError.Invalid("Nothing to schedule for that source"))
+            Outcome.Success(Lineups.create(LineupSnapshotId(UUID.randomUUID().toString()), channelId, entries, clock.now()))
+        }
 
     /** Whether [number] is held by a channel this one cannot share it with (Channel.clashesWith). */
     suspend fun numberTaken(number: Int, id: ChannelId?, holiday: Holiday?): Boolean =
@@ -108,6 +134,9 @@ class ChannelRepository @Inject constructor(
         icon: ChannelIcon? = null,
         runs: EpisodeRuns? = null,
         holiday: Holiday? = null,
+        schedule: ChannelSchedule? = null,
+        filler: FillerConfig? = null,
+        extraLineups: List<LineupSnapshot> = emptyList(),
     ): Outcome<Channel> {
         if (numberTaken(number, null, holiday)) return Outcome.Failure(ClickarrError.Invalid("Channel $number already exists"))
         return resolveEntries(source).flatMap { entries ->
@@ -115,36 +144,52 @@ class ChannelRepository @Inject constructor(
             val channelId = ChannelId(UUID.randomUUID().toString())
             val now = clock.now()
             val snapshot = Lineups.create(LineupSnapshotId(UUID.randomUUID().toString()), channelId, entries, now)
+            val resolvedExtras = extraLineups.map { it.copy(channelId = channelId) }
             val channel = Channel(
                 id = channelId, number = number, name = name, icon = icon, source = source, order = order,
                 slotRounding = slotRounding, seed = Random.nextLong(), runs = runs, holiday = holiday, lineup = snapshot.id,
-                anchor = alignedAnchor(now, slotRounding),
+                anchor = alignedAnchor(now, slotRounding), schedule = schedule, filler = filler,
             )
-            persist(channel, snapshot, now)
+            persist(channel, snapshot, resolvedExtras, now)
         }
     }
 
     /** Through the household when in one, otherwise straight into the database. */
-    private suspend fun persist(channel: Channel, snapshot: LineupSnapshot, now: Instant): Outcome<Channel> =
-        household.apply(Command.CreateChannel(channel, snapshot)).flatMap { handled ->
+    private suspend fun persist(
+        channel: Channel,
+        snapshot: LineupSnapshot,
+        extraLineups: List<LineupSnapshot>,
+        now: Instant,
+    ): Outcome<Channel> =
+        household.apply(Command.CreateChannel(channel, snapshot, extraLineups.ifEmpty { null })).flatMap { handled ->
             if (!handled) {
                 db.withTransaction {
-                    val (snapEntity, entryEntities) = snapshot.toEntities()
-                    db.lineups().insert(snapEntity, entryEntities)
+                    insertSnapshots(db, listOf(snapshot) + extraLineups)
                     db.channels().upsert(channel.toEntity(now))
+                    writeChannelExtras(db, channel)
                 }
             }
             lineupCache.put(snapshot)
+            extraLineups.forEach(lineupCache::put)
             Outcome.Success(channel)
         }
 
-    /** Edits that do not touch the lineup: name, number, icon, order, rounding. */
-    suspend fun update(channel: Channel): Outcome<Channel> {
+    /** Edits that do not touch the base lineup: name, number, icon, order, rounding, schedule, filler. */
+    suspend fun update(channel: Channel, extraLineups: List<LineupSnapshot> = emptyList()): Outcome<Channel> {
         if (numberTaken(channel.number, channel.id, channel.holiday)) {
             return Outcome.Failure(ClickarrError.Invalid("Channel ${channel.number} already exists"))
         }
-        return household.apply(Command.UpdateChannel(channel)).flatMap { handled ->
-            if (!handled) db.channels().upsert(channel.toEntity(clock.now()))
+        val normalizedExtras = extraLineups.map { it.copy(channelId = channel.id) }
+        return household.apply(Command.UpdateChannel(channel, extraLineups = normalizedExtras.ifEmpty { null })).flatMap { handled ->
+            if (!handled) {
+                db.withTransaction {
+                    insertSnapshots(db, normalizedExtras)
+                    db.channels().upsert(channel.toEntity(clock.now()))
+                    writeChannelExtras(db, channel)
+                    deleteOrphanLineups(db)
+                }
+            }
+            normalizedExtras.forEach(lineupCache::put)
             Outcome.Success(channel)
         }
     }
@@ -172,10 +217,10 @@ class ChannelRepository @Inject constructor(
             household.apply(Command.UpdateChannel(updated, snapshot)).flatMap { handled ->
                 if (!handled) {
                     db.withTransaction {
-                        val (snapEntity, entryEntities) = snapshot.toEntities()
-                        db.lineups().insert(snapEntity, entryEntities)
+                        insertSnapshots(db, listOf(snapshot))
                         db.channels().upsert(updated.toEntity(now))
-                        db.lineups().orphanIds().forEach { db.lineups().delete(it) }
+                        writeChannelExtras(db, updated)
+                        deleteOrphanLineups(db)
                     }
                 }
                 lineupCache.put(snapshot)
@@ -188,7 +233,8 @@ class ChannelRepository @Inject constructor(
         if (routed(Command.DeleteChannel(id))) return
         db.withTransaction {
             db.channels().delete(id.value)
-            db.lineups().orphanIds().forEach { db.lineups().delete(it) }
+            db.syncState().delete(channelExtrasKey(id.value))
+            deleteOrphanLineups(db)
             db.favorites().remove(FavoriteEntity(id.value))
             db.channelGroups().deleteMembersForChannel(id.value)
         }
@@ -230,7 +276,8 @@ class ChannelRepository @Inject constructor(
             // Already queued (by this TV or another one in the household): nothing to add.
             val pending = channel.pendingLineup?.let { lineup(it) }
             if (pending?.contentHash == snapshot.contentHash) return@flatMap Outcome.Success(channel)
-            val cutover = if (applyNow || current == null) null else strategy.airingAt(channel, current, now)?.end
+            val extras = if (applyNow || current == null) emptyMap() else extraLineups(channel)
+            val cutover = if (applyNow || current == null) null else strategy.airingAt(channel, current, now, extras)?.end
             val updated = if (cutover == null) {
                 channel.copy(
                     lineup = snapshot.id, anchor = alignedAnchor(now, channel.slotRounding), pendingLineup = null, pendingAt = null,
@@ -241,8 +288,7 @@ class ChannelRepository @Inject constructor(
             household.apply(Command.UpdateChannel(updated, snapshot)).flatMap { handled ->
                 if (!handled) {
                     db.withTransaction {
-                        val (snapEntity, entryEntities) = snapshot.toEntities()
-                        db.lineups().insert(snapEntity, entryEntities)
+                        insertSnapshots(db, listOf(snapshot))
                         db.channels().upsert(updated.toEntity(now))
                     }
                 }
@@ -264,34 +310,14 @@ class ChannelRepository @Inject constructor(
                 val promoted = ch.copy(lineup = ch.pendingLineup!!, anchor = ch.pendingAt!!, pendingLineup = null, pendingAt = null)
                 db.channels().upsert(promoted.toEntity(now))
             }
-            db.lineups().orphanIds().forEach { db.lineups().delete(it) }
+            deleteOrphanLineups(db)
         }
     }
 
     private suspend fun resolveEntries(source: ProgrammingSource): Outcome<List<LineupEntry>> {
         val providerId = source.providerId() ?: return Outcome.Failure(ClickarrError.Invalid("Source has no items"))
         val provider = registry.get(providerId) ?: return Outcome.Failure(ClickarrError.Unreachable("Server not connected"))
-        return provider.resolve(source).map { playables -> playables.filter { it.runtime.isPositive() }.map { it.toEntry() } }
-    }
-
-    private fun Playable.toEntry() = when (this) {
-        is Episode -> LineupEntry(ref, runtime, showTitle, "S${seasonIndex}E$episodeIndex $title", group = show.id.value)
-        is Movie -> LineupEntry(ref, runtime, title, year?.toString())
-    }
-
-    /**
-     * With slot rounding, start the schedule on a wall-clock boundary (7:00, 7:30) in the local time
-     * zone so the guide columns line up with the clock. Without it, the anchor is simply now.
-     */
-    private fun alignedAnchor(now: Instant, rounding: Duration?): Instant {
-        if (rounding == null || rounding <= Duration.ZERO) return now
-        val tz = AppTime.zone
-        val local = now.toLocalDateTime(tz)
-        val minutesIntoDay = local.hour * 60 + local.minute
-        val step = rounding.inWholeMinutes.toInt().coerceAtLeast(1)
-        val floored = minutesIntoDay - minutesIntoDay % step
-        val boundary = kotlinx.datetime.LocalDateTime(local.date, kotlinx.datetime.LocalTime(floored / 60, floored % 60))
-        return boundary.toInstant(tz)
+        return provider.resolve(source).map { playables -> playables.filter { it.runtime.isPositive() }.map { it.toLineupEntry() } }
     }
 }
 

@@ -16,10 +16,13 @@ import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Clock
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelId
+import net.clickarr.core.model.ChannelSchedule
+import net.clickarr.core.model.DaypartBlock
 import net.clickarr.core.model.LineupEntry
 import net.clickarr.core.model.LineupSnapshotId
 import net.clickarr.core.model.OrderingMode
 import net.clickarr.core.model.ProgrammingSource
+import net.clickarr.core.scheduling.BroadcastScheduleStrategy
 import net.clickarr.core.scheduling.CyclicLineupStrategy
 import net.clickarr.core.scheduling.Lineups
 import net.clickarr.provider.api.DeviceProfile
@@ -548,5 +551,52 @@ class TuneControllerTest {
         h.controller.state.value.position shouldBe kotlin.time.Duration.ZERO
         h.controller.state.value.behindLive shouldBe true
         h.engine.position() shouldBe kotlin.time.Duration.ZERO
+    }
+
+    @Test
+    fun `daypart block plays extra lineup during block and transitions back to base lineup at block end`() = runTest {
+        val baseLineup = Lineups.create(LineupSnapshotId("l-base"), ChannelId("10"), entries.take(2), anchor)
+        val blockLineup = Lineups.create(LineupSnapshotId("l-block"), ChannelId("10"), entries.drop(2), anchor)
+        // anchor is 19:00 UTC (minute 1140); block covers 19:00..19:30 UTC (1140..1170).
+        val scheduledChannel = channel.copy(
+            lineup = baseLineup.id,
+            schedule = ChannelSchedule(
+                timeZoneId = "UTC",
+                blocks = listOf(
+                    DaypartBlock(
+                        id = "prime",
+                        label = "Prime Time",
+                        startMinute = 1140,
+                        endMinute = 1170,
+                        lineup = blockLineup.id,
+                        order = OrderingMode.SEQUENTIAL,
+                    ),
+                ),
+            ),
+        )
+        val engine = FakePlayerEngine { testScheduler.currentTime }
+        val start = anchor + 20.minutes
+        val clock = Clock { Instant.fromEpochMilliseconds(start.toEpochMilliseconds() + testScheduler.currentTime) }
+        val controller = TuneController(
+            strategy = BroadcastScheduleStrategy(),
+            lineups = { id -> if (id == baseLineup.id) baseLineup else null },
+            providers = { provider },
+            profile = DeviceProfile.Conservative,
+            engine = engine,
+            clock = clock,
+            scope = backgroundScope,
+            extraLineupsFor = { mapOf(blockLineup.id to blockLineup) },
+        )
+
+        controller.tune(scheduledChannel)
+        advanceTimeBy(301)
+        runCurrent()
+        controller.state.value.airing.shouldNotBeNull().entry.title shouldBe entries[2].title
+        controller.state.value.next.shouldNotBeNull().entry.title shouldBe entries[1].title
+
+        // Cross the 19:30 UTC block end boundary; controller advances to the base lineup slot.
+        advanceTimeBy(10.minutes.inWholeMilliseconds)
+        runCurrent()
+        controller.state.value.airing.shouldNotBeNull().entry.title shouldBe entries[1].title
     }
 }

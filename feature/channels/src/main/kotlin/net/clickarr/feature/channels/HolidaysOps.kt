@@ -94,7 +94,7 @@ internal object HolidaysOps {
             when (lib.kind) {
                 LibraryKind.MOVIES -> movies[lib] = pageAll(MAX_MOVIES) { provider.movies(lib.ref, it) }
                 LibraryKind.SHOWS -> shows[lib] = pageAll(MAX_SHOWS) { provider.shows(lib.ref, it) }
-                LibraryKind.OTHER -> Unit
+                LibraryKind.MUSIC_VIDEOS, LibraryKind.HOME_VIDEOS, LibraryKind.OTHER -> Unit
             }
             (provider.collections(lib.ref) as? Outcome.Success)?.value?.forEach { collections += lib to it }
         }

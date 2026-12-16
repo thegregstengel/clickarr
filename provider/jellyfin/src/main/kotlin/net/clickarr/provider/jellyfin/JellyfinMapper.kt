@@ -17,6 +17,8 @@ import net.clickarr.core.model.Playlist
 import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.Season
 import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
+import net.clickarr.core.model.VideoKind
 import net.clickarr.provider.api.parseIsoDate
 
 /** Pure mapping from Jellyfin's JSON to Clickarr's model. Artwork paths carry the image tag so caches stay correct. */
@@ -26,9 +28,11 @@ internal class JellyfinMapper(private val provider: ProviderId) {
     fun library(v: JfItem) = Library(
         ref(v.id),
         v.name,
-        when (v.collectionType) {
+        when (v.collectionType?.lowercase()) {
             "movies" -> LibraryKind.MOVIES
             "tvshows" -> LibraryKind.SHOWS
+            "musicvideos" -> LibraryKind.MUSIC_VIDEOS
+            "homevideos" -> LibraryKind.HOME_VIDEOS
             else -> LibraryKind.OTHER
         },
     )
@@ -40,6 +44,7 @@ internal class JellyfinMapper(private val provider: ProviderId) {
             poster = image(v.id, "Primary", v.imageTags["Primary"]),
             thumb = image(v.id, "Thumb", v.imageTags["Thumb"]) ?: backdrop(v.id, v.backdropTags),
             backdrop = backdrop(v.id, v.backdropTags),
+            logo = logo(v),
         ),
         genres = v.genres,
         year = v.year,
@@ -54,7 +59,10 @@ internal class JellyfinMapper(private val provider: ProviderId) {
     fun season(v: JfItem) = Season(
         ref = ref(v.id),
         title = v.name,
-        artwork = Artwork(poster = image(v.id, "Primary", v.imageTags["Primary"])),
+        artwork = Artwork(
+            poster = image(v.id, "Primary", v.imageTags["Primary"]),
+            logo = logo(v),
+        ),
         genres = v.genres,
         year = v.year,
         show = ref(v.seriesId.orEmpty()),
@@ -68,6 +76,7 @@ internal class JellyfinMapper(private val provider: ProviderId) {
             poster = v.seriesId?.let { image(it, "Primary", v.seriesPrimaryTag) },
             thumb = image(v.id, "Primary", v.imageTags["Primary"]),
             backdrop = v.parentBackdropItemId?.let { backdrop(it, v.parentBackdropTags) },
+            logo = logo(v),
         ),
         genres = v.genres,
         year = v.year,
@@ -89,6 +98,7 @@ internal class JellyfinMapper(private val provider: ProviderId) {
             poster = image(v.id, "Primary", v.imageTags["Primary"]),
             thumb = image(v.id, "Thumb", v.imageTags["Thumb"]) ?: backdrop(v.id, v.backdropTags),
             backdrop = backdrop(v.id, v.backdropTags),
+            logo = logo(v),
         ),
         genres = v.genres,
         year = v.year,
@@ -100,6 +110,37 @@ internal class JellyfinMapper(private val provider: ProviderId) {
         airDate = parseIsoDate(v.premiereDate),
     )
 
+    fun video(v: JfItem, defaultKind: VideoKind = VideoKind.OTHER): Video {
+        val kind = when (v.type) {
+            "MusicVideo" -> VideoKind.MUSIC_VIDEO
+            "Video" -> VideoKind.HOME_VIDEO
+            "Trailer" -> VideoKind.TRAILER
+            else -> defaultKind
+        }
+        return Video(
+            ref = ref(v.id),
+            title = v.name,
+            artwork = Artwork(
+                poster = image(v.id, "Primary", v.imageTags["Primary"]),
+                thumb = image(v.id, "Thumb", v.imageTags["Thumb"])
+                    ?: backdrop(v.id, v.backdropTags)
+                    ?: image(v.id, "Primary", v.imageTags["Primary"]),
+                backdrop = backdrop(v.id, v.backdropTags),
+                logo = logo(v),
+            ),
+            genres = v.genres,
+            year = v.year,
+            artist = v.artists.firstOrNull(),
+            album = v.album,
+            kind = kind,
+            runtime = runtime(v),
+            media = versions(v),
+            summary = v.overview,
+            contentRating = v.officialRating?.trim()?.takeIf { it.isNotEmpty() },
+            airDate = parseIsoDate(v.premiereDate),
+        )
+    }
+
     fun collection(v: JfItem) = Collection(ref(v.id), v.name, v.childCount)
 
     fun playlist(v: JfItem) = Playlist(ref(v.id), v.name, v.childCount)
@@ -109,6 +150,7 @@ internal class JellyfinMapper(private val provider: ProviderId) {
         "Episode" -> episode(v)
         "Series" -> show(v)
         "Season" -> season(v)
+        "MusicVideo", "Video", "Trailer" -> video(v)
         else -> null
     }
 
@@ -134,6 +176,10 @@ internal class JellyfinMapper(private val provider: ProviderId) {
 
     private fun backdrop(id: String, tags: List<String>): ArtworkRef? =
         tags.firstOrNull()?.let { ArtworkRef(provider, "/Items/$id/Images/Backdrop/0?tag=$it") }
+
+    private fun logo(v: JfItem): ArtworkRef? =
+        image(v.id, "Logo", v.imageTags["Logo"])
+            ?: v.parentLogoItemId?.let { image(it, "Logo", v.parentLogoImageTag) }
 
     companion object {
         private const val TICKS_PER_MS = 10_000L
