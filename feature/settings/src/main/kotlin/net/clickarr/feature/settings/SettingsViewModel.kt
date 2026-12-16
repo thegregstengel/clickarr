@@ -42,6 +42,7 @@ class SettingsViewModel @Inject constructor(
         val overlayTimeoutMs: Int,
         val uiScale: Float,
         val theme: String,
+        val cable80sMode: Boolean,
         val guideHours: Int,
         val timeZoneId: String?,
         val autoTime: Boolean,
@@ -52,16 +53,18 @@ class SettingsViewModel @Inject constructor(
             combine(prefs.deviceName, prefs.overlayTimeoutMs, prefs.uiScale, prefs.theme, prefs.guideHours) { a, b, c, d, e ->
                 Base(a, b, c, d, e)
             },
+            prefs.cable80sMode,
             prefs.timeZoneId,
             prefs.autoTime,
-        ) { base, zone, auto ->
-            General(base.name, prefs.deviceId, base.timeout, base.scale, base.theme, base.hours, zone, auto)
+        ) { base, cable80s, zone, auto ->
+            val cleanTheme = if (base.theme == DevicePrefs.THEME_CABLE_80S) DevicePrefs.DEFAULT_THEME else base.theme
+            General(base.name, prefs.deviceId, base.timeout, base.scale, cleanTheme, cable80s, base.hours, zone, auto)
         }.stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
             General(
                 "", prefs.deviceId, DevicePrefs.DEFAULT_OVERLAY_TIMEOUT_MS, DevicePrefs.DEFAULT_UI_SCALE,
-                DevicePrefs.DEFAULT_THEME, DevicePrefs.DEFAULT_GUIDE_HOURS, null, true,
+                DevicePrefs.DEFAULT_THEME, false, DevicePrefs.DEFAULT_GUIDE_HOURS, null, true,
             ),
         )
 
@@ -184,6 +187,8 @@ class SettingsViewModel @Inject constructor(
     fun setUiScale(scale: Float) = viewModelScope.launch { prefs.setUiScale(scale) }
 
     fun setTheme(name: String) = viewModelScope.launch { prefs.setTheme(name) }
+
+    fun setCable80sMode(on: Boolean) = viewModelScope.launch { prefs.setCable80sMode(on) }
 
     fun setGuideHours(hours: Int) = viewModelScope.launch { prefs.setGuideHours(hours) }
 

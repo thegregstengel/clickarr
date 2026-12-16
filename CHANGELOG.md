@@ -8,7 +8,7 @@ second release the same day); the household protocol, scheduler, and database ca
 ### Added
 
 - **Clickarr Channel Studio, smart curation & Channel 0 Prevue**:
-  - **LAN Clickarr Channel Studio**: opt-in, zero-CDN dark-mode web manager served directly from the TV (Settings, Channels) with a random session token and 30-minute sliding idle timeout — browse live "On Now" channels, reorder, toggle favorites, edit names/numbers/network badges/fillers/daypart schedules, create channels from any library, and manage channel groups from any phone or laptop on your Wi-Fi.
+  - **LAN Clickarr Channel Studio**: opt-in, zero-CDN dark-mode web manager served directly from the TV (Settings, Channels) on a random port with an easy-to-type random word URL (`http://<ip>:<port>/<word>`) and 30-minute sliding idle timeout — browse live "On Now" channels, reorder, toggle favorites, edit names/numbers/network badges/fillers/daypart schedules, create channels from any library, and manage channel groups from any phone or laptop on your Wi-Fi (Diagnostics uses the same random-word URLs).
   - **Channel 0 — Prevue / TV Guide Channel**: classic 80s/90s split-screen ambient guide channel with a rotating live spotlight preview above an auto-scrolling sapphire listings grid (accessible from the Guide top bar or by dialing `0` in the player).
   - **Smart Channel Editor & Suggest upgrades**: live title search preserving checked selections, unfiltered full-library dynamic channels, Networks / Studios / Labels / Runtime filter panes (`MediaFilter.labels`, `minRuntimeMinutes`, `maxRuntimeMinutes` wired across Plex and Jellyfin), Recently Added in the Channel Editor wizard, direct numeric channel number input (`1–9999`), Suggest "Select all" / "Clear all" buttons, daily talk/news/game show deprioritization in reruns, and film-studio filtering in TV network suggestions.
 - **Broadcast television identity (scheduler v4)**:
@@ -22,7 +22,7 @@ second release the same day); the household protocol, scheduler, and database ca
   - **Surfable mini-guide**: scrollable `LazyRow` across programs with Up/Down to peek at other channels while live video plays above and OK to tune straight in.
   - **In-player Playback & Sleep controls**: Pause/Resume (so remotes without a dedicated Play/Pause button can pause), Start Over, Previous channel, and Sleep timer (`30m`, `60m`, `End of this program`, `Cancel`) directly in the player side panel without leaving playback.
   - **Instant channel number entry**: live channel-name preview while typing digits, OK commits immediately, Back cancels, and unknown numbers show a clear notice.
-  - **80s Cable theme**: new classic Prevue-style sapphire blue & warm amber-gold palette under Settings, General, Theme.
+  - **80s Cable mode switch**: dedicated toggle switch under Settings, General, Appearance to turn on the classic Prevue-style sapphire blue & warm amber-gold look and restore your base theme when switched off.
 
 ### Changed
 

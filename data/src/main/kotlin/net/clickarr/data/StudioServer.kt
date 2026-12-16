@@ -35,6 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import net.clickarr.core.common.Clock
+import net.clickarr.core.common.LanTokens
 import net.clickarr.core.common.Log
 import net.clickarr.core.common.StudioHtml
 import net.clickarr.core.scheduling.ScheduleStrategy
@@ -231,9 +232,7 @@ class StudioServer @Inject constructor(
         }
     }
 
-    private fun newToken(): String = buildString(TOKEN_LENGTH) {
-        repeat(TOKEN_LENGTH) { append(TOKEN_ALPHABET[random.nextInt(TOKEN_ALPHABET.length)]) }
-    }
+    private fun newToken(): String = LanTokens.randomWord(random)
 
     private fun localIpv4(): String? {
         val ifaces = runCatching {
@@ -250,8 +249,6 @@ class StudioServer @Inject constructor(
 
     companion object {
         private const val TAG = "Studio"
-        private const val TOKEN_LENGTH = 8
-        private const val TOKEN_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
         private const val CONNECTOR_TIMEOUT_MS = 5_000L
         private const val IDLE_TIMEOUT_MS = 30L * 60_000L
         private const val STOP_GRACE_MS = 200L

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -46,7 +47,13 @@ class AppViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     val uiScale: StateFlow<Float> = prefs.uiScale.stateIn(viewModelScope, SharingStarted.Eagerly, DevicePrefs.DEFAULT_UI_SCALE)
-    val theme: StateFlow<String> = prefs.theme.stateIn(viewModelScope, SharingStarted.Eagerly, DevicePrefs.DEFAULT_THEME)
+    val theme: StateFlow<String> = combine(prefs.theme, prefs.cable80sMode) { base, cable80s ->
+        when {
+            cable80s -> DevicePrefs.THEME_CABLE_80S
+            base == DevicePrefs.THEME_CABLE_80S -> DevicePrefs.DEFAULT_THEME
+            else -> base
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, DevicePrefs.DEFAULT_THEME)
     val favoritesTab: StateFlow<Boolean> = prefs.favoritesTab.stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     /** Named channel groups, in display order. Empty until the first list arrives. */
