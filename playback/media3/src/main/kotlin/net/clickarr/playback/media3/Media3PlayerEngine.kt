@@ -102,7 +102,7 @@ class Media3PlayerEngine(
                         http.responseCode in DIRECT_UNAVAILABLE_HTTP &&
                         loaded is PlaybackSource.DirectPlay
                     val message = if (directUnavailable) {
-                        "Media server returned HTTP ${http!!.responseCode} — file may be offline or unavailable"
+                        "Media server returned HTTP ${http!!.responseCode}: file may be offline or unavailable"
                     } else {
                         error.errorCodeName
                     }

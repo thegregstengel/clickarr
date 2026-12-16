@@ -51,6 +51,9 @@ fun FillerCard(
         ) {
             if (streamFailed) {
                 Text("Couldn't keep this stream", style = ClickarrTextStyles.ScreenTitle, color = ClickarrColors.TextSecondary)
+                airing?.entry?.title?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = ClickarrTextStyles.Secondary, color = ClickarrColors.TextPrimary)
+                }
                 reason?.let { Text(humanizePlayerError(it), style = ClickarrTextStyles.Caption, color = ClickarrColors.TextMuted) }
             } else if (reason != null) {
                 Text(reason, style = ClickarrTextStyles.ScreenTitle, color = ClickarrColors.TextSecondary)

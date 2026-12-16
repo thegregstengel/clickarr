@@ -5,6 +5,13 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ## [Unreleased]
 
+## 2026.12.16
+
+### Fixed
+
+- Plex multi-version playback: pass `checkFiles=1` on `/library/metadata/{id}` for playback source and stream options and treat parts/media with `deletedAt` set as unavailable, so Clickarr skips soft-deleted or offline trash files (which otherwise trigger HTTP 503 Direct Play errors) and plays the live replacement version automatically.
+- Stream error card: display the title of the program that failed under "Couldn't keep this stream" so it is clear which title errored versus the upcoming "Next programme".
+
 ## 2026.12.15.4
 
 ### Changed
