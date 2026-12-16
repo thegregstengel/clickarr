@@ -5,6 +5,8 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ## [Unreleased]
 
+## 2026.12.15.2
+
 ### Added
 
 - **Clickarr Channel Studio, smart curation & Channel 0 Prevue**:
