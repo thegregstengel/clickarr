@@ -18,8 +18,8 @@ object DeviceProfiles {
     private const val TAG = "DeviceProfile"
     private const val UHD_WIDTH = 3840
     private const val UHD_HEIGHT = 2160
-    private const val UHD_BITRATE_KBPS = 40_000
-    private const val HD_BITRATE_KBPS = 20_000
+    private const val UHD_BITRATE_KBPS = 120_000
+    private const val HD_BITRATE_KBPS = 40_000
 
     /** Decoder MIME type -> the codec name Plex uses in its media metadata. */
     private val VIDEO = mapOf(

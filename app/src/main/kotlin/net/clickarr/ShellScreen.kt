@@ -58,7 +58,6 @@ class ShellCallbacks(
     val onEditChannel: (ChannelId) -> Unit,
     val onDisconnected: () -> Unit,
     val onExit: () -> Unit,
-    val onOpenPrevue: () -> Unit = {},
 )
 
 /**
@@ -132,7 +131,6 @@ fun ShellScreen(
                 switched = if (tab == ShellTab.Settings) false else (switched || tab.key != tabKey)
                 tabKey = tab.key
             },
-            onOpenPrevue = callbacks.onOpenPrevue,
             now = viewModel::now,
         )
         val current = resolveShellTab(tabKey, groups)
