@@ -43,6 +43,7 @@ import net.clickarr.provider.api.ArtworkSize
 import net.clickarr.data.ProviderRegistry
 import net.clickarr.core.model.ArtworkRef
 import net.clickarr.core.model.Episode
+import net.clickarr.core.model.MediaItem
 import net.clickarr.core.model.MediaRef
 import net.clickarr.core.model.Movie
 import net.clickarr.core.model.Season

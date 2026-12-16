@@ -328,7 +328,7 @@ private fun SchedulePicker(schedule: ChannelSchedule?, onPick: (ChannelSchedule?
             if (!hasDayparts) onPick(defaultDaypartSchedule(AppTime.zone.id))
         }
     }
-    if (hasDayparts && schedule != null) {
+    if (schedule != null && schedule.blocks.isNotEmpty()) {
         Text(
             "4 broadcast dayparts (${schedule.timeZoneId}). Select any block to toggle Shuffle vs In order.",
             style = ClickarrTextStyles.Caption,
