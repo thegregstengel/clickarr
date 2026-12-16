@@ -44,7 +44,7 @@ internal fun LockGate(lock: LockController, park: FocusPark, firstKey: FocusRequ
     // The gate does not take focus when it appears. Tabs follow focus, so the viewer is usually still on the
     // settings cog with OK about to be pressed; focusing a key now would turn that OK into a digit. Down enters
     // the pad. After a wrong code, focus is parked and comes back to the keys (keyed on nonce so repeat errors recover).
-    LaunchedEffect(messageNonce) { if (messageNonce > 0) runCatching { firstKey.requestFocus() } }
+    LaunchedEffect(messageNonce) { if (message != null) runCatching { firstKey.requestFocus() } }
     val sawDown = remember { booleanArrayOf(false) }
     Column(
         Modifier

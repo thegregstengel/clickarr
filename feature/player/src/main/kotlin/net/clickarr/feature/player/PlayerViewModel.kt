@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +49,7 @@ class PlayerViewModel @Inject constructor(
     @ApplicationContext context: Context,
     private val deps: PlayerDeps,
     audioPrefs: AudioPrefs,
-    sleepPrefs: SleepPrefs,
+    private val sleepPrefs: SleepPrefs,
 ) : ViewModel() {
     val engine = Media3PlayerEngine(context, deps.okHttp, "Clickarr")
 
@@ -161,6 +162,20 @@ class PlayerViewModel @Inject constructor(
     /** Minutes until the sleep timer, for the overlay, or null. */
     fun sleepInMinutes(): Long? = sleepAt.value?.let { (it - deps.clock.now().toEpochMilliseconds()) / MS_PER_MINUTE }?.takeIf { it >= 0 }
 
+    /** Set or cancel the sleep timer right from the player without leaving playback. */
+    fun setSleepMinutes(minutes: Int?) {
+        val target = minutes?.let { deps.clock.now().toEpochMilliseconds() + it * MS_PER_MINUTE }
+        viewModelScope.launch { sleepPrefs.setSleepAt(target) }
+        showNotice(if (minutes == null) "Sleep timer off" else "Sleeping in $minutes min")
+    }
+
+    /** Arm the sleep timer for the end of the current airing. */
+    fun sleepAtEndOfShow() {
+        val end = tune.value.airing?.end ?: return
+        viewModelScope.launch { sleepPrefs.setSleepAt(end.toEpochMilliseconds()) }
+        showNotice("Sleeping after this program")
+    }
+
     init {
         choiceProvider = { streams.currentChoice() }
         captionsProvider = { streams.currentCaptions(captions.value) }
@@ -186,8 +201,12 @@ class PlayerViewModel @Inject constructor(
             // Captions burned into a transcode need a fresh one; text tracks switch in place.
             if (!engine.setCaptions(on, captionLanguage)) controller.retune()
         }
+        showNotice(if (on) "Captions on" else "Captions off")
+    }
+
+    private fun showNotice(text: String) {
         noticeJob?.cancel()
-        _notice.value = if (on) "Captions on" else "Captions off"
+        _notice.value = text
         noticeJob = viewModelScope.launch {
             delay(NOTICE_MS)
             _notice.value = null
@@ -224,25 +243,42 @@ class PlayerViewModel @Inject constructor(
     private val _digits = MutableStateFlow("")
     val digits: StateFlow<String> = _digits.asStateFlow()
 
-    /** The current channel's program now and the next few (design language 4, "Mini-guide"). */
-    data class MiniGuide(val items: List<Airing>, val index: Int)
+    /** The channel tuned before the current one, for cable-style Last Channel / Recall. */
+    private val _previousChannel = MutableStateFlow<Channel?>(null)
+    val previousChannel: StateFlow<Channel?> = _previousChannel.asStateFlow()
+
+    /** A channel's current program and the next few (design language 4, "Mini-guide"). Up/Down peeks other channels. */
+    data class MiniGuide(val channel: Channel, val items: List<Airing>, val index: Int)
 
     private val _miniGuide = MutableStateFlow<MiniGuide?>(null)
     val miniGuide: StateFlow<MiniGuide?> = _miniGuide.asStateFlow()
 
     fun openMiniGuide() {
         val channel = tune.value.channel ?: return
-        val now = tune.value.airing ?: return
+        loadMiniGuide(channel, tune.value.airing)
+    }
+
+    fun stepMiniGuideChannel(delta: Int) {
+        val list = channels.value
+        if (list.size <= 1) return
+        val current = _miniGuide.value?.channel ?: tune.value.channel ?: return
+        val idx = list.indexOfFirst { it.id == current.id }
+        val target = list[if (idx < 0) 0 else Math.floorMod(idx + delta, list.size)]
+        loadMiniGuide(target, null)
+    }
+
+    private fun loadMiniGuide(channel: Channel, currentAiring: Airing?) {
         viewModelScope.launch {
             val lineup = deps.channels.lineup(channel.lineup) ?: return@launch
-            val items = ArrayList<Airing>().apply { add(now) }
-            var last = now
+            val first = currentAiring ?: deps.strategy.airingAt(channel, lineup, deps.clock.now()) ?: return@launch
+            val items = ArrayList<Airing>().apply { add(first) }
+            var last = first
             while (items.size <= MINI_GUIDE_AHEAD) {
                 last = deps.strategy.next(channel, lineup, last) ?: break
                 items += last
             }
             hideOverlay()
-            _miniGuide.value = MiniGuide(items, 0)
+            _miniGuide.value = MiniGuide(channel, items, 0)
         }
     }
 
@@ -250,13 +286,20 @@ class PlayerViewModel @Inject constructor(
         _miniGuide.update { g -> g?.copy(index = (g.index + delta).coerceIn(0, g.items.lastIndex)) }
     }
 
+    fun confirmMiniGuide() {
+        val guide = _miniGuide.value ?: return
+        closeMiniGuide()
+        if (guide.channel.id != tune.value.channel?.id) tuneTo(guide.channel)
+    }
+
     fun closeMiniGuide() {
         _miniGuide.value = null
     }
 
-    /** Back closes the stream panel, mini-guide, then the overlay; false means the caller should leave. */
+    /** Back closes digit entry, stream panel, mini-guide, then the overlay; false means the caller should leave. */
     fun handleBack(): Boolean {
         when {
+            _digits.value.isNotEmpty() -> cancelDigits()
             streams.handleBack() -> Unit
             _miniGuide.value != null -> closeMiniGuide()
             _overlayVisible.value -> hideOverlay()
@@ -285,6 +328,10 @@ class PlayerViewModel @Inject constructor(
     fun now(): Instant = deps.clock.now()
 
     fun tuneTo(channel: Channel) {
+        val current = tune.value.channel
+        if (current != null && current.id != channel.id) {
+            _previousChannel.value = current
+        }
         controller.tune(channel)
         // Debounce DataStore disk writes when rapidly surfing channels.
         lastChannelSaveJob?.cancel()
@@ -293,6 +340,26 @@ class PlayerViewModel @Inject constructor(
             deps.prefs.setLastChannelId(channel.id.value)
         }
         showOverlay()
+    }
+
+    /** Cable-style Recall: bounce back to the previous channel. */
+    fun lastChannel() {
+        val prev = _previousChannel.value ?: return
+        val live = channels.value.firstOrNull { it.id == prev.id } ?: prev
+        tuneTo(live)
+    }
+
+    fun startOver() {
+        controller.startOver()
+        showOverlay()
+    }
+
+    fun instantReplay() {
+        if (controller.seekRelative((-10).seconds)) showOverlay()
+    }
+
+    fun skipForward() {
+        if (controller.seekRelative(30.seconds)) showOverlay()
     }
 
     fun channelUp() = step(+1)
@@ -329,17 +396,29 @@ class PlayerViewModel @Inject constructor(
         _overlayVisible.value = false
     }
 
-    /** Numeric entry: digits accumulate and commit after a short pause (design language 2.8). */
+    /** Numeric entry: digits accumulate and commit on OK or after a short pause (design language 2.8). */
     fun enterDigit(d: Int) {
         _digits.value = (_digits.value + d).takeLast(4)
         digitJob?.cancel()
         digitJob = viewModelScope.launch {
             delay(DIGIT_COMMIT_MS)
-            val number = _digits.value.toIntOrNull()
-            _digits.value = ""
-            val target = number?.let { n -> channels.value.firstOrNull { it.number == n } }
-            if (target != null) tuneTo(target) else showOverlay()
+            commitDigits()
         }
+    }
+
+    fun commitDigits() {
+        digitJob?.cancel()
+        val raw = _digits.value
+        if (raw.isEmpty()) return
+        val number = raw.toIntOrNull()
+        _digits.value = ""
+        val target = number?.let { n -> channels.value.firstOrNull { it.number == n } }
+        if (target != null) tuneTo(target) else showNotice("Channel $raw not found")
+    }
+
+    fun cancelDigits() {
+        digitJob?.cancel()
+        _digits.value = ""
     }
 
     fun transport(action: TransportAction) {

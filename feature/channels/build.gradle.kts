@@ -11,7 +11,6 @@ android {
 dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:model"))
-    implementation(project(":core:scheduling"))
     implementation(project(":data"))
     implementation(project(":ui:design"))
     implementation(libs.androidx.activity.compose)

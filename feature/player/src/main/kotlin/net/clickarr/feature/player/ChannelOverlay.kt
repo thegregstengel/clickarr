@@ -36,6 +36,7 @@ import kotlin.time.Duration
 import kotlinx.datetime.Instant
 import net.clickarr.core.common.AppTime
 import net.clickarr.core.model.Airing
+import net.clickarr.core.model.ChannelIcon
 import net.clickarr.playback.core.TuneState
 import net.clickarr.playback.core.TuneStatus
 import net.clickarr.provider.api.StreamDelivery
@@ -43,6 +44,7 @@ import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrLogoPill
 import net.clickarr.ui.design.ClickarrTextStyles
+import net.clickarr.ui.design.GlyphIcon
 import net.clickarr.ui.design.clickarrFocusable
 import net.clickarr.ui.design.R as DesignR
 
@@ -101,6 +103,9 @@ private fun RowScope.NowPlayingColumn(
     val airing = state.airing
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            (state.channel?.icon as? ChannelIcon.Glyph)?.let {
+                GlyphIcon(it.name, 22.dp, tint = ClickarrColors.TextSecondary)
+            }
             val name = state.channel?.name.orEmpty().uppercase()
             Text(name, style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextSecondary)
             state.delivery?.let { DeliveryBadge(it) }
@@ -309,9 +314,24 @@ fun CaptionNotice(text: String) {
 }
 
 @Composable
-fun DigitBadge(digits: String) {
+fun DigitBadge(digits: String, matchedName: String? = null) {
     Box(Modifier.fillMaxSize().padding(ClickarrDimens.SafeArea), contentAlignment = Alignment.TopStart) {
-        ChannelBadge(digits, highlight = true)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ChannelBadge(digits, highlight = true)
+            matchedName?.let { name ->
+                Text(
+                    name,
+                    style = ClickarrTextStyles.RowTitle,
+                    color = ClickarrColors.TextPrimary,
+                    modifier = Modifier
+                        .background(ClickarrColors.BgSurface.copy(alpha = 0.92f), RoundedCornerShape(ClickarrDimens.RadiusBadge))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+            }
+        }
     }
 }
 

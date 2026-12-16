@@ -29,9 +29,14 @@ import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrTextStyles
 
-/** Full-height Audio & video list over the player. Back dismisses only this panel. */
+/** Full-height Controls, Sleep & Audio/Video panel over the player. Back dismisses only this panel. */
 @Composable
-fun StreamOptionsPanel(streams: StreamOptionsController, globalCaptions: Boolean, onDismiss: () -> Unit) {
+fun StreamOptionsPanel(
+    streams: StreamOptionsController,
+    globalCaptions: Boolean,
+    quick: PlayerQuickActions,
+    onDismiss: () -> Unit,
+) {
     val options by streams.options.collectAsState()
     val selectedMedia by streams.selectedMedia.collectAsState()
     val selectedAudio by streams.selectedAudio.collectAsState()
@@ -39,7 +44,7 @@ fun StreamOptionsPanel(streams: StreamOptionsController, globalCaptions: Boolean
     val effectiveSubtitle = selectedSubtitle ?: if (globalCaptions) SUBTITLE_AUTO_ID else SUBTITLE_OFF_ID
     val firstFocus = remember { FocusRequester() }
     BackHandler(onBack = onDismiss)
-    LaunchedEffect(options) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
     Box(
         Modifier.fillMaxSize().background(ClickarrColors.BgBase.copy(alpha = SCRIM_ALPHA)),
         contentAlignment = Alignment.CenterEnd,
@@ -53,29 +58,61 @@ fun StreamOptionsPanel(streams: StreamOptionsController, globalCaptions: Boolean
                 .padding(ClickarrDimens.CardPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Audio & video", style = ClickarrTextStyles.ScreenTitle)
+            Text("Playback & streams", style = ClickarrTextStyles.ScreenTitle)
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                item { SectionHeader("Playback", topPad = false) }
                 item {
-                    Text("Video", style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextMuted)
-                }
-                itemsIndexed(options.videos) { i, option ->
-                    val selected = (option.id == AUTO_VIDEO_ID && selectedMedia == null) || option.id == selectedMedia
                     StreamRow(
-                        option.label,
-                        selected = selected,
-                        onClick = { streams.pickVideo(if (option.id == AUTO_VIDEO_ID) null else option.id) },
-                        modifier = if (i == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                        if (quick.paused) "Resume" else "Pause",
+                        selected = false,
+                        onClick = { onDismiss(); quick.onTogglePause() },
+                        modifier = Modifier.focusRequester(firstFocus),
                     )
                 }
-                if (options.audios.isNotEmpty()) {
+                item {
+                    StreamRow(
+                        "Start over",
+                        selected = false,
+                        onClick = { onDismiss(); quick.onStartOver() },
+                    )
+                }
+                quick.previousChannel?.let { prev ->
                     item {
-                        Text(
-                            "Audio",
-                            style = ClickarrTextStyles.LabelAllCaps,
-                            color = ClickarrColors.TextMuted,
-                            modifier = Modifier.padding(top = 12.dp),
+                        StreamRow(
+                            "Previous: ${prev.number} ${prev.name}",
+                            selected = false,
+                            onClick = { onDismiss(); quick.onLastChannel() },
                         )
                     }
+                }
+                item { SectionHeader(sleepHeader(quick.sleepInMinutes)) }
+                item {
+                    StreamRow("30 minutes", selected = false, onClick = { onDismiss(); quick.onSleepMinutes(30) })
+                }
+                item {
+                    StreamRow("60 minutes", selected = false, onClick = { onDismiss(); quick.onSleepMinutes(60) })
+                }
+                item {
+                    StreamRow("End of this program", selected = false, onClick = { onDismiss(); quick.onSleepEndOfShow() })
+                }
+                if (quick.sleepInMinutes != null) {
+                    item {
+                        StreamRow("Cancel sleep timer", selected = false, onClick = { onDismiss(); quick.onSleepMinutes(null) })
+                    }
+                }
+                if (options.videos.isNotEmpty()) {
+                    item { SectionHeader("Video") }
+                    itemsIndexed(options.videos) { _, option ->
+                        val selected = (option.id == AUTO_VIDEO_ID && selectedMedia == null) || option.id == selectedMedia
+                        StreamRow(
+                            option.label,
+                            selected = selected,
+                            onClick = { streams.pickVideo(if (option.id == AUTO_VIDEO_ID) null else option.id) },
+                        )
+                    }
+                }
+                if (options.audios.isNotEmpty()) {
+                    item { SectionHeader("Audio") }
                     itemsIndexed(options.audios) { _, option ->
                         StreamRow(
                             option.label,
@@ -85,14 +122,7 @@ fun StreamOptionsPanel(streams: StreamOptionsController, globalCaptions: Boolean
                     }
                 }
                 if (options.subtitles.isNotEmpty()) {
-                    item {
-                        Text(
-                            "Subtitles",
-                            style = ClickarrTextStyles.LabelAllCaps,
-                            color = ClickarrColors.TextMuted,
-                            modifier = Modifier.padding(top = 12.dp),
-                        )
-                    }
+                    item { SectionHeader("Subtitles") }
                     item {
                         StreamRow(
                             "Off",
@@ -118,6 +148,19 @@ fun StreamOptionsPanel(streams: StreamOptionsController, globalCaptions: Boolean
             }
         }
     }
+}
+
+private fun sleepHeader(minutes: Long?): String =
+    if (minutes != null) "Sleep timer (in $minutes min)" else "Sleep timer"
+
+@Composable
+private fun SectionHeader(label: String, topPad: Boolean = true) {
+    Text(
+        label,
+        style = ClickarrTextStyles.LabelAllCaps,
+        color = ClickarrColors.TextMuted,
+        modifier = if (topPad) Modifier.padding(top = 12.dp) else Modifier,
+    )
 }
 
 @Composable

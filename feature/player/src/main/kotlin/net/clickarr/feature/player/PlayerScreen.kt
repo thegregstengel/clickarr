@@ -63,6 +63,8 @@ fun PlayerScreen(
     val sleepState by viewModel.sleep.state.collectAsState()
     val miniGuide by viewModel.miniGuide.collectAsState()
     val streamPanel by viewModel.streams.open.collectAsState()
+    val previousChannel by viewModel.previousChannel.collectAsState()
+    val allChannels by viewModel.channels.collectAsState()
     PlayerSessionEffects(viewModel, manageLifecycle)
     val videoShowing = tune.status == TuneStatus.Playing || tune.status == TuneStatus.Paused
     val backdrop = if (showSurface || !videoShowing) Color.Black else Color.Transparent
@@ -155,10 +157,70 @@ fun PlayerScreen(
                 ),
             ),
         )
-        if (streamPanel) StreamOptionsPanel(viewModel.streams, globalCaptions = globalCaptions, onDismiss = viewModel.streams::close)
-        TopLayers(notice, sleepState)
-        if (digits.isNotEmpty() && !overlayVisible) DigitBadge(digits)
-        miniGuide?.let { MiniGuide(it, now = tickNow, modifier = Modifier.align(Alignment.BottomCenter)) }
+        PlayerAuxiliaryLayers(
+            viewModel = viewModel,
+            tune = tune,
+            tickNow = tickNow,
+            streamPanel = streamPanel,
+            globalCaptions = globalCaptions,
+            paused = paused,
+            previousChannel = previousChannel,
+            notice = notice,
+            sleepState = sleepState,
+            digits = digits,
+            overlayVisible = overlayVisible,
+            allChannels = allChannels,
+            miniGuide = miniGuide,
+        )
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun androidx.compose.foundation.layout.BoxScope.PlayerAuxiliaryLayers(
+    viewModel: PlayerViewModel,
+    tune: TuneState,
+    tickNow: kotlinx.datetime.Instant,
+    streamPanel: Boolean,
+    globalCaptions: Boolean,
+    paused: Boolean,
+    previousChannel: net.clickarr.core.model.Channel?,
+    notice: String?,
+    sleepState: SleepGuard.State,
+    digits: String,
+    overlayVisible: Boolean,
+    allChannels: List<net.clickarr.core.model.Channel>,
+    miniGuide: PlayerViewModel.MiniGuide?,
+) {
+    if (streamPanel) {
+        StreamOptionsPanel(
+            streams = viewModel.streams,
+            globalCaptions = globalCaptions,
+            quick = PlayerQuickActions(
+                paused = paused,
+                previousChannel = previousChannel,
+                sleepInMinutes = viewModel.sleepInMinutes(),
+                onTogglePause = { viewModel.transport(TransportAction.PLAY_PAUSE) },
+                onStartOver = viewModel::startOver,
+                onLastChannel = viewModel::lastChannel,
+                onSleepMinutes = viewModel::setSleepMinutes,
+                onSleepEndOfShow = viewModel::sleepAtEndOfShow,
+            ),
+            onDismiss = viewModel.streams::close,
+        )
+    }
+    TopLayers(notice, sleepState)
+    if (digits.isNotEmpty() && !overlayVisible) {
+        val matched = digits.toIntOrNull()?.let { n -> allChannels.firstOrNull { it.number == n }?.name }
+        DigitBadge(digits, matchedName = matched)
+    }
+    miniGuide?.let {
+        MiniGuide(
+            guide = it,
+            now = tickNow,
+            isCurrentChannel = it.channel.id == tune.channel?.id,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }
 

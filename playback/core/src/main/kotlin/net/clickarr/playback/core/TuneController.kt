@@ -48,6 +48,7 @@ import net.clickarr.provider.api.StreamDelivery
  *
  * No Android here. The clock and player are injected so tests run on virtual time.
  */
+@Suppress("TooManyFunctions")
 class TuneController(
     private val strategy: ScheduleStrategy,
     private val lineups: suspend (LineupSnapshotId) -> LineupSnapshot?,
@@ -261,6 +262,44 @@ class TuneController(
         retune()
     }
 
+    /** Watch the current program from the beginning (marks behind live when started mid-slot). */
+    fun startOver() {
+        val s = _state.value
+        val airing = s.airing ?: return
+        if (s.channel == null) return
+        val liveOffset = (clock.now() - airing.start).coerceAtLeast(Duration.ZERO)
+        val behind = liveOffset > driftTolerance
+        if (currentSource is PlaybackSource.DirectPlay) {
+            engine.seekTo(Duration.ZERO)
+            engine.play()
+            pausedAt = null
+            _state.update { it.copy(status = TuneStatus.Playing, position = Duration.ZERO, behindLive = behind) }
+        } else {
+            tuneJob?.cancel()
+            tuneJob = scope.launch {
+                _state.update { it.copy(status = TuneStatus.Loading, position = Duration.ZERO, behindLive = behind) }
+                when (val loaded = loadContent(airing, Duration.ZERO)) {
+                    is Outcome.Success -> _state.update { it.copy(behindLive = behind) }
+                    is Outcome.Failure -> _state.update { it.copy(status = TuneStatus.Unavailable(loaded.error.message)) }
+                }
+            }
+        }
+    }
+
+    /** Step playback backward (instant replay) or forward (clamped to live edge) on Direct Play streams. */
+    fun seekRelative(delta: Duration): Boolean {
+        val s = _state.value
+        val airing = s.airing ?: return false
+        if (currentSource !is PlaybackSource.DirectPlay) return false
+        val current = currentPosition() ?: s.position
+        val liveEdge = (clock.now() - airing.start).coerceIn(Duration.ZERO, airing.contentEnd - airing.start)
+        val target = (current + delta).coerceIn(Duration.ZERO, liveEdge)
+        engine.seekTo(target)
+        val behind = liveEdge - target > driftTolerance
+        _state.update { it.copy(position = target, behindLive = behind) }
+        return true
+    }
+
     private suspend fun startSession(channel: Channel) {
         if (!pausePending) clearHold()
         sessionJob?.cancel()
@@ -390,7 +429,7 @@ class TuneController(
                 if (source.value is PlaybackSource.DirectPlay && choice != null) {
                     engine.selectAudio(choice.audioId, choice.preferredAudioLanguage)
                 }
-                syncCaptions(cap)
+                applyCaptions(engine, cap)
                 if (pausePending || _state.value.status == TuneStatus.Paused) {
                     engine.pause()
                     if (pausedAt == null) pausedAt = clock.now()
@@ -403,14 +442,6 @@ class TuneController(
                 Log.w(TAG) { "playbackSource failed for ${airing.entry.title}: ${source.error.message}" }
                 source
             }
-        }
-    }
-
-    private fun syncCaptions(cap: CaptionRequest?) {
-        when {
-            cap == null -> engine.setCaptions(false, null)
-            cap.streamId != null -> engine.selectSubtitle(cap.streamId, cap.language, cap.embeddedIndex)
-            else -> engine.setCaptions(true, cap.language)
         }
     }
 
@@ -597,6 +628,14 @@ sealed interface TuneStatus {
     data object Filler : TuneStatus
 
     data class Unavailable(val reason: String) : TuneStatus
+}
+
+private fun applyCaptions(engine: PlayerEngine, cap: CaptionRequest?) {
+    when {
+        cap == null -> engine.setCaptions(false, null)
+        cap.streamId != null -> engine.selectSubtitle(cap.streamId, cap.language, cap.embeddedIndex)
+        else -> engine.setCaptions(true, cap.language)
+    }
 }
 
 private fun PlayerEvent.Error.canFallbackToTranscode(alreadyUsed: Boolean, s: TuneState): Boolean =

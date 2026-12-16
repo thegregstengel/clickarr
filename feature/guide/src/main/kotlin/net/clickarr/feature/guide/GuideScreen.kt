@@ -547,10 +547,14 @@ private fun ChannelCell(
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(channel.number.toString(), style = ClickarrTextStyles.RowTitle, modifier = Modifier.width(44.dp))
+        Text(
+            channel.number.toString(),
+            style = ClickarrTextStyles.RowTitle.copy(fontFeatureSettings = ClickarrTextStyles.TABULAR_FIGURES),
+            modifier = Modifier.width(44.dp),
+        )
         Text(
             channel.name.uppercase(),
-            style = ClickarrTextStyles.LabelAllCaps.copy(fontSize = 14.sp, lineHeight = 17.sp, letterSpacing = 0.5.sp),
+            style = ClickarrTextStyles.LabelAllCaps.copy(fontSize = 18.sp, lineHeight = 20.sp, letterSpacing = 0.4.sp),
             color = ClickarrColors.TextSecondary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -558,9 +562,13 @@ private fun ChannelCell(
         )
         (channel.icon as? ChannelIcon.Glyph)?.let { GlyphIcon(it.name, 28.dp, Modifier.padding(start = 8.dp)) }
         Text(
-            if (badge.favorite) "★" else "☆",
+            when {
+                badge.isGroup -> "×"
+                badge.favorite -> "★"
+                else -> "☆"
+            },
             style = ClickarrTextStyles.RowTitle,
-            color = if (badge.favorite) ClickarrColors.AccentGlow else ClickarrColors.TextMuted,
+            color = if (!badge.isGroup && badge.favorite) ClickarrColors.AccentGlow else ClickarrColors.TextMuted,
             modifier = Modifier.padding(start = 8.dp).semantics { contentDescription = badge.okDescription },
         )
     }
@@ -751,17 +759,18 @@ private fun emptyGuideMessage(filter: GuideFilter): String? = when (filter) {
     GuideFilter.All -> "No channels yet."
 }
 
-/** The star still means favorite. On a group, OK removes the channel, so the spoken hint says that. */
+/** The star means favorite on All/Favorites; on a Group tab, OK removes from the group so show a clear remove glyph. */
 @Immutable
-private data class ChannelBadge(val favorite: Boolean, val okDescription: String)
+private data class ChannelBadge(val favorite: Boolean, val isGroup: Boolean, val okDescription: String)
 
 private fun channelBadge(favorite: Boolean, filter: GuideFilter): ChannelBadge {
+    val isGroup = filter is GuideFilter.Group
     val description = when (filter) {
         is GuideFilter.Group -> "In this group. Press OK to remove."
         GuideFilter.All, GuideFilter.Favorites ->
             if (favorite) "Favorite. Press OK to remove." else "Not a favorite. Press OK to add."
     }
-    return ChannelBadge(favorite, description)
+    return ChannelBadge(favorite, isGroup, description)
 }
 
 /**
