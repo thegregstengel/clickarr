@@ -174,6 +174,21 @@ class JellyfinVideosAndTrailersTest {
         server.takeRequest().requestUrl?.encodedPath shouldBe "/Users/user-1/Items/movie-1/LocalTrailers"
     }
 
+    @Test
+    fun `Jellyfin Tags decode and map to labels on shows, movies, and videos`() {
+        val raw = """
+            {"Items":[
+              {"Id":"s1","Name":"The Office","Type":"Series","Tags":[" Favorites ","","Work"]},
+              {"Id":"m1","Name":"Alien","Type":"Movie","RunTimeTicks":70200000000,"Tags":["Sci-Fi Classic","   "]},
+              {"Id":"v1","Name":"Take On Me","Type":"MusicVideo","RunTimeTicks":2400000000,"Tags":["80s"]}
+            ]}
+        """.trimIndent()
+        val items = jellyfinJson.decodeFromString(JfItems.serializer(), raw).items
+        mapper.show(items[0]).labels shouldBe listOf("Favorites", "Work")
+        mapper.movie(items[1]).labels shouldBe listOf("Sci-Fi Classic")
+        mapper.video(items[2]).labels shouldBe listOf("80s")
+    }
+
     private fun jsonOk(body: String) =
         MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody(body)
 }

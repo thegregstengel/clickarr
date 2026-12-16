@@ -144,6 +144,58 @@ internal fun ExcludeCollectionsPane(step: EditorStep.PickLibrary, vm: EditorView
     }
 }
 
+/** Runtime length bucket picker for movies and videos, with Apply on the right rail. */
+@Composable
+internal fun RuntimePane(step: EditorStep.PickLibrary, vm: EditorViewModel) {
+    val draft = step.draftFilter ?: step.filter
+    val applyFocus = remember { FocusRequester() }
+    val toApply = Modifier.focusProperties { right = applyFocus }
+    Row(Modifier.fillMaxWidth().fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Runtime", style = ClickarrTextStyles.Body, color = ClickarrColors.TextSecondary)
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(RUNTIME_BUCKETS, key = { it.label }) { bucket ->
+                    val on = draft.minRuntimeMinutes == bucket.min && draft.maxRuntimeMinutes == bucket.max
+                    ListItem(
+                        selected = on,
+                        onClick = { vm.onLibrary(LibraryUiAction.SetRuntimeBucket(bucket.min, bucket.max)) },
+                        headlineContent = { Text(bucket.label, style = ClickarrTextStyles.RowTitle) },
+                        trailingContent = { if (on) Text("✓", style = ClickarrTextStyles.RowTitle) },
+                        modifier = toApply,
+                    )
+                }
+            }
+        }
+        Column(Modifier.width(200.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                EditorLibraryFilters.runtimeSpan(draft) ?: "Any length",
+                style = ClickarrTextStyles.Body,
+                color = ClickarrColors.TextSecondary,
+            )
+            Button(
+                onClick = { vm.onLibrary(LibraryUiAction.ApplyFilters) },
+                modifier = Modifier.focusRequester(applyFocus),
+            ) { Text("Apply") }
+            Button(onClick = vm::back) { Text("Cancel") }
+            Text(
+                "Press Right from any row to reach Apply.",
+                style = ClickarrTextStyles.Caption,
+                color = ClickarrColors.TextMuted,
+            )
+        }
+    }
+}
+
+private data class RuntimeBucket(val label: String, val min: Int?, val max: Int?)
+
+private val RUNTIME_BUCKETS = listOf(
+    RuntimeBucket("Any length", null, null),
+    RuntimeBucket("Short (< 30m)", null, 29),
+    RuntimeBucket("Medium (30–60m)", 30, 60),
+    RuntimeBucket("Standard (60–100m)", 60, 100),
+    RuntimeBucket("Feature (100m+)", 100, null),
+)
+
 private fun yearSummary(filter: MediaFilter): String {
     val from = filter.yearFrom?.toString() ?: "Any"
     val to = filter.yearTo?.toString() ?: "Any"

@@ -47,6 +47,18 @@ class SuggestViewModel @Inject constructor(
         }
     }
 
+    fun selectAll() {
+        _step.update { s ->
+            if (s !is Step.Pick) s else s.copy(picked = s.suggestions.indices.toSet())
+        }
+    }
+
+    fun clearAll() {
+        _step.update { s ->
+            if (s !is Step.Pick) s else s.copy(picked = emptySet())
+        }
+    }
+
     fun createPicked() {
         val s = _step.value as? Step.Pick ?: return
         val chosen = s.suggestions.filterIndexed { i, _ -> i in s.picked }

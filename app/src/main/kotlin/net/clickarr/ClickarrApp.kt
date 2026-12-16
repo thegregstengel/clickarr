@@ -26,6 +26,7 @@ import net.clickarr.core.model.ChannelId
 import net.clickarr.feature.channels.ChannelEditorScreen
 import net.clickarr.feature.channels.HolidaysScreen
 import net.clickarr.feature.channels.SuggestScreen
+import net.clickarr.feature.guide.PrevueChannelScreen
 import net.clickarr.feature.player.PlayerScreen
 import net.clickarr.feature.player.PlayerViewModel
 import net.clickarr.feature.setup.SetupScreen
@@ -89,6 +90,11 @@ private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
     if (playerVm != null && pendingChannel != null) {
         PendingGuideTune(playerVm, pendingChannel) { pendingChannel = null }
     }
+    val watchChannel: (ChannelId?) -> Unit = { channelId ->
+        hasWatched = true
+        pendingChannel = pendingTune(playerVm, channelId)
+        openPlayer(nav)
+    }
     Box(Modifier.fillMaxSize()) {
         NavHost(navController = nav, startDestination = start) {
             composable(Routes.SETUP) {
@@ -112,11 +118,7 @@ private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
                         onVideoInsetBounds = { insetBounds = it },
                     ),
                     callbacks = ShellCallbacks(
-                        onWatch = { channelId ->
-                            hasWatched = true
-                            pendingChannel = pendingTune(playerVm, channelId)
-                            openPlayer(nav)
-                        },
+                        onWatch = watchChannel,
                         onCreateChannel = { nav.navigate(Routes.editor()) },
                         onSuggestChannels = { nav.navigate(Routes.SUGGEST) },
                         onHolidayChannels = { nav.navigate(Routes.HOLIDAYS) },
@@ -130,8 +132,12 @@ private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
                             nav.navigate(Routes.SETUP) { popUpTo(0) { inclusive = true } }
                         },
                         onExit = exitGate::requestExit,
+                        onOpenPrevue = { nav.navigate(Routes.PREVUE) },
                     ),
                 )
+            }
+            composable(Routes.PREVUE) {
+                PrevueChannelScreen(onWatch = watchChannel, onBack = { nav.popBackStack() })
             }
             composable(Routes.SUGGEST) {
                 SuggestScreen(onDone = { nav.popBackStack() })
@@ -159,6 +165,7 @@ private fun AppNav(nav: NavHostController, start: String, onExit: () -> Unit) {
                         nav.navigate(Routes.shell())
                     },
                     onRootBack = { navigate -> exitGate.onRootBack(wouldFinish = false, navigate = navigate) },
+                    onOpenPrevue = { nav.navigate(Routes.PREVUE) },
                     viewModel = playerVm,
                     showSurface = false,
                     manageLifecycle = false,

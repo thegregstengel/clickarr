@@ -7,6 +7,10 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ### Added
 
+- **Clickarr Channel Studio, smart curation & Channel 0 Prevue**:
+  - **LAN Clickarr Channel Studio**: opt-in, zero-CDN dark-mode web manager served directly from the TV (Settings, Channels) with a random session token and 30-minute sliding idle timeout — browse live "On Now" channels, reorder, toggle favorites, edit names/numbers/network badges/fillers/daypart schedules, create channels from any library, and manage channel groups from any phone or laptop on your Wi-Fi.
+  - **Channel 0 — Prevue / TV Guide Channel**: classic 80s/90s split-screen ambient guide channel with a rotating live spotlight preview above an auto-scrolling sapphire listings grid (accessible from the Guide top bar or by dialing `0` in the player).
+  - **Smart Channel Editor & Suggest upgrades**: live title search preserving checked selections, unfiltered full-library dynamic channels, Networks / Studios / Labels / Runtime filter panes (`MediaFilter.labels`, `minRuntimeMinutes`, `maxRuntimeMinutes` wired across Plex and Jellyfin), Recently Added in the Channel Editor wizard, direct numeric channel number input (`1–9999`), Suggest "Select all" / "Clear all" buttons, daily talk/news/game show deprioritization in reruns, and film-studio filtering in TV network suggestions.
 - **Broadcast television identity (scheduler v4)**:
   - **Channel logos, network badges, corner station bugs & MTV lower-third chyrons (#32)**: added transparent clear-logo parsing from Plex and Jellyfin (`Artwork.logo`), 12 curated broadcast network badges (`MTV`, `HBO`, `80s`, `90s`, `SCI-FI`, `TOON`, `CINE`, `COMEDY`, `DOCS`, `HORROR`, `RETRO`, `LIVE`) rendered across the Guide, overlays, mini-guide, Settings, and Channel Editor, a translucent bottom-right **Station bug watermark** (`Fade` / `Always` / `Off`), and **MTV-style lower-third chyrons** sliding in at the start and end of programs.
   - **Deterministic trailer & bumper gap fillers (#33)**: added `FillerScheduler`, per-channel `FillerConfig`, Plex extras & Jellyfin `LocalTrailers` support, live video trailer/bumper playback between padded programs with an `UP NEXT` HUD, and an upgraded kinetic broadcast promo card with live countdown progress.
@@ -30,6 +34,7 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ### Fixed
 
+- Plex & playback resilience: parsed Plex `Part.accessible` and `Part.exists` flags so multi-version items automatically skip unavailable/offline files, annotated offline versions in Audio & video, surfaced clear unavailable-file errors on Plex offline parts and Direct Play HTTP 404/503 responses instead of opaque `ERROR_CODE_IO_BAD_HTTP_STATUS` retries, and promoted due pending cutovers before rendering Diagnostics channel snapshots.
 - Player: tapping OK twice now toggles the channel overlay open and closed instead of opening Audio & video; Left focuses the Audio & video gear on the first press.
 - Player: filler/promo gap countdowns, overlay progress bars, and clocks now tick live every second instead of freezing.
 - Playback: tagged Media3 events with a per-load generation ID so stale events from an earlier channel cannot corrupt a newly tuned channel, added automatic Direct Play-to-transcode fallback on decode/parse errors, applied preferred audio language on Direct Play, retried transient `playbackSource` failures once, fixed HLS watch-progress reporting in `WatchReporter`, prevented `PromoDirector`'s theme player from fighting main audio focus, resynced live TV cleanly when returning from Settings, restricted display refresh-rate switching to full screen, and stopped forcing `keepScreenOn` while paused or hidden.

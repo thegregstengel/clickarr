@@ -116,6 +116,7 @@ internal object EditorSourcesOps {
             yearSpan(filter.yearFrom, filter.yearTo)?.let(::add)
             addAll(filter.genres.sorted())
             addAll(filter.contentRatings.sorted())
+            EditorLibraryFilters.runtimeSpan(filter)?.let(::add)
             exclusionDetail(filter.excludeCollections, names)?.let(::add)
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")

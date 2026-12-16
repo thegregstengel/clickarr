@@ -106,6 +106,7 @@ class DiagnosticsViewModel @Inject constructor(
     }
 
     private suspend fun buildSummaryBlocks(now: Instant): List<SummaryBlock> {
+        channels.applyPendingCutovers()
         val servers = registry.providers.value.values.map { it.server }
         val deviceLines = buildList {
             add("time (UTC)        $now")

@@ -60,7 +60,17 @@ private fun Pick(s: Step.Pick, vm: SuggestViewModel) {
         color = ClickarrColors.TextSecondary,
     )
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = vm::createPicked) { Text("Create selected (${s.picked.size})") }
+        Button(onClick = vm::createPicked, enabled = s.picked.isNotEmpty()) {
+            Text("Create selected (${s.picked.size})")
+        }
+        if (s.suggestions.isNotEmpty()) {
+            Button(onClick = vm::selectAll, enabled = s.picked.size < s.suggestions.size) {
+                Text("Select all")
+            }
+            Button(onClick = vm::clearAll, enabled = s.picked.isNotEmpty()) {
+                Text("Clear all")
+            }
+        }
     }
     if (s.suggestions.isEmpty()) {
         Text(

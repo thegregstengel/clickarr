@@ -38,6 +38,7 @@ internal data class JfItem(
     @SerialName("PremiereDate") val premiereDate: String? = null,
     @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
     @SerialName("Genres") val genres: List<String> = emptyList(),
+    @SerialName("Tags") val tags: List<String> = emptyList(),
     @SerialName("Studios") val studios: List<JfNamed> = emptyList(),
     @SerialName("OfficialRating") val officialRating: String? = null,
     @SerialName("Overview") val overview: String? = null,

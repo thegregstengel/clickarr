@@ -71,6 +71,18 @@ class FakeMediaProviderContractTest : MediaProviderContractTest() {
         ids(MediaFilter(networks = setOf("NBC"))) shouldBe allEpisodes
         ids(MediaFilter(studios = setOf("NBC"))) shouldBe allEpisodes
         ids(MediaFilter(contentRatings = setOf("TV-14"))) shouldBe officeEpisodes
+        ids(MediaFilter(labels = setOf("favorites"))) shouldBe officeEpisodes
+    }
+
+    @Test
+    fun `library filters support labels and runtime bounds`() = runTest {
+        val p = FakeMediaProvider()
+        val movieLib = p.libraries().value().first { it.kind == LibraryKind.MOVIES }.ref
+        suspend fun ids(filter: MediaFilter) =
+            p.resolve(ProgrammingSource.Library(movieLib, filter)).value().map { it.ref.id.value }.sorted()
+        ids(MediaFilter(labels = setOf("favorites"))) shouldBe listOf("mv-bttf", "mv-fellowship")
+        ids(MediaFilter(maxRuntimeMinutes = 120)) shouldBe listOf("mv-bttf", "mv-goonies")
+        ids(MediaFilter(minRuntimeMinutes = 170)) shouldBe listOf("mv-fellowship", "mv-towers")
     }
 
     @Test

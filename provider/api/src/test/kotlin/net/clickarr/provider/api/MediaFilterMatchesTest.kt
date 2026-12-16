@@ -7,16 +7,18 @@ import net.clickarr.core.model.MediaRef
 import net.clickarr.core.model.Movie
 import net.clickarr.core.model.NativeItemId
 import net.clickarr.core.model.ProviderId
+import net.clickarr.core.model.Show
 import net.clickarr.core.model.Video
 import net.clickarr.core.model.VideoKind
 import org.junit.jupiter.api.Test
 
 class MediaFilterMatchesTest {
-    private fun film(year: Int?) = Movie(
+    private fun film(year: Int?, minutes: Int = 90, labels: List<String> = emptyList()) = Movie(
         MediaRef(ProviderId("p"), NativeItemId("m")),
         "Title",
         year = year,
-        runtime = 90.minutes,
+        runtime = minutes.minutes,
+        labels = labels,
     )
 
     @Test
@@ -63,5 +65,56 @@ class MediaFilterMatchesTest {
         MediaFilter(genres = setOf("Rock")).matches(clip) shouldBe false
         MediaFilter(decades = setOf(1990)).matches(clip) shouldBe false
         MediaFilter(contentRatings = setOf("TV-MA")).matches(clip) shouldBe false
+    }
+
+    @Test
+    fun `labels match case-insensitively with OR semantics on movies, shows, and videos`() {
+        val labeledMovie = film(1999, labels = listOf("Favorites", "4K"))
+        val unlabeledMovie = film(1999)
+        val labeledShow = Show(
+            ref = MediaRef(ProviderId("p"), NativeItemId("s1")),
+            title = "Sitcom",
+            labels = listOf("Comfort"),
+        )
+        val labeledVideo = Video(
+            ref = MediaRef(ProviderId("p"), NativeItemId("v2")),
+            title = "Clip",
+            runtime = 5.minutes,
+            labels = listOf("80s Hits"),
+        )
+
+        MediaFilter(labels = setOf("favorites")).matches(labeledMovie) shouldBe true
+        MediaFilter(labels = setOf("Horror", "4k")).matches(labeledMovie) shouldBe true
+        MediaFilter(labels = setOf("Horror")).matches(labeledMovie) shouldBe false
+        MediaFilter(labels = setOf("Favorites")).matches(unlabeledMovie) shouldBe false
+        MediaFilter(labels = setOf("comfort")).matches(labeledShow) shouldBe true
+        MediaFilter(labels = setOf("80s hits")).matches(labeledVideo) shouldBe true
+        MediaFilter().matches(unlabeledMovie) shouldBe true
+    }
+
+    @Test
+    fun `min and max runtime bounds filter playables inclusively and leave non-playable shows untouched`() {
+        val shortFilm = film(2020, minutes = 80)
+        val mediumFilm = film(2020, minutes = 100)
+        val longFilm = film(2020, minutes = 150)
+        val show = Show(MediaRef(ProviderId("p"), NativeItemId("s2")), "Show")
+
+        val minFilter = MediaFilter(minRuntimeMinutes = 100)
+        minFilter.matches(shortFilm) shouldBe false
+        minFilter.matches(mediumFilm) shouldBe true
+        minFilter.matches(longFilm) shouldBe true
+        minFilter.matches(show) shouldBe true
+
+        val maxFilter = MediaFilter(maxRuntimeMinutes = 100)
+        maxFilter.matches(shortFilm) shouldBe true
+        maxFilter.matches(mediumFilm) shouldBe true
+        maxFilter.matches(longFilm) shouldBe false
+        maxFilter.matches(show) shouldBe true
+
+        val rangeFilter = MediaFilter(minRuntimeMinutes = 90, maxRuntimeMinutes = 120)
+        rangeFilter.matches(shortFilm) shouldBe false
+        rangeFilter.matches(mediumFilm) shouldBe true
+        rangeFilter.matches(longFilm) shouldBe false
+        rangeFilter.matches(show) shouldBe true
     }
 }

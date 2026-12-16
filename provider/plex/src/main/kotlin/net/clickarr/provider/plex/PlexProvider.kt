@@ -156,6 +156,11 @@ class PlexProvider(
             val mediaIndex = plexMediaIndex(m.media, choice?.mediaId)
             val media = m.media.getOrNull(mediaIndex)
             val part = media?.parts?.firstOrNull()
+            if (part != null && !part.isAvailable()) {
+                return@flatMap Outcome.Failure(
+                    ClickarrError.NotFound("${m.title} is unavailable on your Plex server."),
+                )
+            }
             val subtitles = PlexSubtitles.of(part)
             val audioId = plexAudioStreamId(part, choice)
             val chosenSub = captions?.let { PlexSubtitles.choose(subtitles, it.language, it.streamId) }
@@ -194,9 +199,10 @@ class PlexProvider(
         http.get(url("/library/metadata/${item.id.value}"), PlexResponse.serializer()).map { r ->
             val m = r.container.metadata.firstOrNull() ?: return@map PlaybackOptions()
             val videos = m.media.mapIndexed { i, media ->
+                val baseLabel = plexVideoLabel(media)
                 VideoOption(
                     id = media.id?.toString() ?: i.toString(),
-                    label = plexVideoLabel(media),
+                    label = if (media.isAvailable()) baseLabel else "$baseLabel (Unavailable)",
                     duration = media.duration?.milliseconds,
                 )
             }
@@ -318,7 +324,10 @@ internal fun DeviceProfile.canDirectStreamVideo(media: PlexMedia): Boolean {
 
 /** Index of the chosen Media, or 0 for Auto. */
 internal fun plexMediaIndex(media: List<PlexMedia>, mediaId: String?): Int {
-    if (mediaId == null) return 0
+    if (mediaId == null) {
+        val available = media.indexOfFirst { it.isAvailable() }
+        return if (available >= 0) available else 0
+    }
     val byId = media.indexOfFirst { it.id?.toString() == mediaId }
     if (byId >= 0) return byId
     return mediaId.toIntOrNull()?.takeIf { it in media.indices } ?: 0

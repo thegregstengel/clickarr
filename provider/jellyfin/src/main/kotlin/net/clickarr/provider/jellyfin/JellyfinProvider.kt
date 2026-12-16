@@ -92,7 +92,7 @@ class JellyfinProvider(
         http,
         items(
             "parentId" to library.id.value, "includeItemTypes" to "Movie", "recursive" to "true",
-            "sortBy" to "SortName", "fields" to PLAYABLE_FIELDS,
+            "sortBy" to "SortName", "fields" to MOVIE_FIELDS,
             "startIndex" to page.offset.toString(), "limit" to page.size.toString(),
         ),
         page,
@@ -312,8 +312,9 @@ class JellyfinProvider(
     companion object {
         private const val IDS_PER_REQUEST = 100
         private const val ARTWORK_QUALITY = 90
-        private const val SHOW_FIELDS = "Genres,Studios,Overview,ChildCount,RecursiveItemCount,ProductionYear"
+        private const val SHOW_FIELDS = "Genres,Studios,Overview,ChildCount,RecursiveItemCount,ProductionYear,Tags"
         private const val PLAYABLE_FIELDS = "Genres,Studios,Overview,ProductionYear,PremiereDate,MediaSources"
+        private const val MOVIE_FIELDS = "$PLAYABLE_FIELDS,Tags"
     }
 }
 

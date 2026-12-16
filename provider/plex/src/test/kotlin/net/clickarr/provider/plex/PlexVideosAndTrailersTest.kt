@@ -2,8 +2,11 @@ package net.clickarr.provider.plex
 
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.runTest
+import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.ArtworkRef
 import net.clickarr.core.model.LibraryKind
@@ -18,7 +21,10 @@ import net.clickarr.core.model.Video
 import net.clickarr.core.model.VideoKind
 import net.clickarr.provider.api.ArtworkSize
 import net.clickarr.provider.api.ClientIdentity
+import net.clickarr.provider.api.DeviceProfile
 import net.clickarr.provider.api.Page
+import net.clickarr.provider.api.PlaybackOptions
+import net.clickarr.provider.api.PlaybackSource
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -185,6 +191,62 @@ class PlexVideosAndTrailersTest {
         trailers.map { it.ref.id.value } shouldBe listOf("801", "803")
         trailers.map { it.kind } shouldBe listOf(VideoKind.TRAILER, VideoKind.TRAILER)
         server.takeRequest().requestUrl?.encodedPath shouldBe "/library/metadata/101/extras"
+    }
+
+    @Test
+    fun `Plex Label tags decode and map to labels on shows, movies, and videos`() {
+        val raw = """
+            {"MediaContainer":{"Metadata":[
+              {"ratingKey":"1","type":"show","title":"The Office","Label":[{"tag":" Favorites "},{"tag":""},{"tag":"Work"}]},
+              {"ratingKey":"2","type":"movie","title":"Alien","duration":7020000,"Label":[{"tag":"Sci-Fi Classic"},{"tag":"   "}]},
+              {"ratingKey":"3","type":"clip","title":"Take On Me","duration":240000,"Label":[{"tag":"80s"}]}
+            ]}}
+        """.trimIndent()
+        val items = plexJson.decodeFromString(PlexResponse.serializer(), raw).container.metadata
+        mapper.show(items[0]).labels shouldBe listOf("Favorites", "Work")
+        mapper.movie(items[1]).labels shouldBe listOf("Sci-Fi Classic")
+        mapper.video(items[2]).labels shouldBe listOf("80s")
+    }
+
+    @Test
+    fun `playbackSource skips unavailable versions and reports offline files clearly`() = runTest {
+        val multiVersion = """
+            {"MediaContainer":{"Metadata":[{
+              "ratingKey":"55","type":"movie","title":"Star Wars","duration":7200000,
+              "Media":[
+                {"id":10,"container":"mkv","videoCodec":"hevc","audioCodec":"eac3","width":1920,"height":1080,
+                 "Part":[{"id":100,"key":"/library/parts/100/file.mkv","accessible":false,"exists":false}]},
+                {"id":11,"container":"mp4","videoCodec":"h264","audioCodec":"aac","width":1920,"height":1080,
+                 "Part":[{"id":101,"key":"/library/parts/101/file.mp4","accessible":true,"exists":true}]}
+              ]
+            }]}}
+        """.trimIndent()
+        val onlyOffline = """
+            {"MediaContainer":{"Metadata":[{
+              "ratingKey":"56","type":"movie","title":"Star Wars Offline","duration":7200000,
+              "Media":[
+                {"id":12,"container":"mkv","videoCodec":"hevc","audioCodec":"eac3","width":1920,"height":1080,
+                 "Part":[{"id":102,"key":"/library/parts/102/file.mkv","accessible":false,"exists":false}]}
+              ]
+            }]}}
+        """.trimIndent()
+        server.enqueue(jsonOk(multiVersion))
+        server.enqueue(jsonOk(multiVersion))
+        server.enqueue(jsonOk(onlyOffline))
+
+        val plex = provider()
+        val picked = plex.playbackSource(MediaRef(providerId, NativeItemId("55")), DeviceProfile.Conservative, Duration.ZERO)
+        val direct = picked.shouldBeInstanceOf<Outcome.Success<PlaybackSource.DirectPlay>>().value
+        direct.url shouldContain "/library/parts/101/file.mp4"
+
+        val options = plex.playbackOptions(MediaRef(providerId, NativeItemId("55")))
+            .shouldBeInstanceOf<Outcome.Success<PlaybackOptions>>().value
+        options.videos[0].label shouldContain "(Unavailable)"
+        options.videos[1].label.contains("(Unavailable)") shouldBe false
+
+        val failed = plex.playbackSource(MediaRef(providerId, NativeItemId("56")), DeviceProfile.Conservative, Duration.ZERO)
+        val err = failed.shouldBeInstanceOf<Outcome.Failure>().error
+        err.shouldBeInstanceOf<ClickarrError.NotFound>().message shouldContain "unavailable"
     }
 
     private fun jsonOk(body: String) =

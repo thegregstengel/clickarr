@@ -103,6 +103,8 @@ class GuideViewModel @Inject constructor(
 
     fun artUrl(ref: ArtworkRef): String? = registry.get(ref.provider)?.artworkUrl(ref, ArtworkSize.LOGO)
 
+    fun now(): Instant = clock.now()
+
     private val _preview = MutableStateFlow<Preview?>(null)
     val preview: StateFlow<Preview?> = _preview.asStateFlow()
     private val previews = object : LinkedHashMap<MediaRef, Preview>(PREVIEW_CACHE, LOAD_FACTOR, true) {

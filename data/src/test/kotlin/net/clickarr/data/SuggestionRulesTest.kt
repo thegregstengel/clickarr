@@ -347,4 +347,57 @@ class SuggestionRulesTest {
         SuggestionRules.plan(explicit).map { it.name } shouldContain "MTV"
         SuggestionRules.plan(explicit).map { it.name } shouldContain "Home Movies"
     }
+
+    @Test
+    fun `reruns deprioritize daily talk, news, game, and soap shows behind scripted shows`() {
+        val shows = listOf(
+            show("Late Night", 2_000, "Talk Show"),
+            show("Daily Briefing", 1_500, "News"),
+            show("Quiz Time", 900, "Game Show"),
+            show("Daytime Drama", 800, "Soap"),
+            show("The Office", 201, "Comedy"),
+            show("Breaking Bad", 62, "Drama"),
+        )
+        val reruns = SuggestionRules.reruns(scan(shows = shows), SuggestionRules.NORMAL)
+        reruns.map { it.name } shouldContainExactly listOf(
+            "The Office",
+            "Breaking Bad",
+            "Late Night",
+            "Daily Briefing",
+            "Quiz Time",
+            "Daytime Drama",
+        )
+
+        // When fewer than 4 scripted shows exist, daily shows still fill remaining rerun slots.
+        val sparsePlan = SuggestionRules.plan(scan(shows = shows, movies = ballast()))
+        sparsePlan.map { it.name } shouldContain "Late Night"
+
+        // When 4 scripted shows exist, a 2,000-episode talk show does not crowd them out.
+        val scripted = (1..4).map { show("Sitcom $it", 50 + it, "Comedy") }
+        val crowdedPlan = SuggestionRules.plan(scan(shows = scripted + show("Late Night", 2_000, "Talk"), movies = ballast()))
+        crowdedPlan.map { it.name } shouldNotContain "Late Night"
+    }
+
+    @Test
+    fun `networks filter out film-production studio names while keeping real TV networks`() {
+        val studioNames = listOf(
+            "Warner Bros. Pictures",
+            "Universal Films",
+            "Indie Movies",
+            "Art Cinema",
+            "Sony Pictures Entertainment",
+            "Bad Robot Productions",
+            "Pixar Animation",
+            "20th Century Studios",
+        )
+        val studioShows = studioNames.flatMapIndexed { idx, studio ->
+            (1..4).map { n -> show("StudioShow-$idx-$n", 10, "Drama", network = studio) }
+        }
+        val tvShows = (1..5).map { show("NBC Show $it", 10, "Comedy", network = "NBC") } +
+            (1..4).map { show("HBO Show $it", 10, "Drama", network = "HBO") } +
+            (1..4).map { show("CN Show $it", 10, "Animation", network = "Cartoon Network") }
+
+        val networks = SuggestionRules.networks(scan(shows = studioShows + tvShows), SuggestionRules.NORMAL)
+        networks.map { it.name } shouldContainExactly listOf("NBC", "Cartoon Network", "HBO")
+    }
 }

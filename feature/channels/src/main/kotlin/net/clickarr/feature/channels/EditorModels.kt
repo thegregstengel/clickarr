@@ -22,9 +22,11 @@ enum class ChannelMode(val label: String, val hint: String) {
     ),
     COLLECTION("Collections", "A collection from this library, in its order."),
     PLAYLIST("Playlists", "A playlist from your server, in its order."),
+    RECENTLY_ADDED("Recently added", "Latest additions from this library, updated automatically."),
 }
 
 /** One title in the Library picker list. */
+@Suppress("LongParameterList")
 data class LibraryTitle(
     val ref: MediaRef,
     val title: String,
@@ -35,10 +37,23 @@ data class LibraryTitle(
     val contentRating: String? = null,
     val studio: String? = null,
     val network: String? = null,
+    val labels: List<String> = emptyList(),
+    val runtimeMinutes: Int? = null,
 )
 
 /** Sub-screen on the Library picker: the title list, or a filter pane with Apply. */
-enum class LibraryPane { MAIN, GENRES, DECADES, RATINGS, YEARS, EXCLUDE_COLLECTIONS }
+enum class LibraryPane {
+    MAIN,
+    GENRES,
+    DECADES,
+    RATINGS,
+    YEARS,
+    EXCLUDE_COLLECTIONS,
+    NETWORKS,
+    STUDIOS,
+    LABELS,
+    RUNTIME,
+}
 
 sealed interface EditorStep {
     data object Loading : EditorStep
@@ -49,6 +64,7 @@ sealed interface EditorStep {
      * [draftFilter] holds in-progress edits on those panes until Apply.
      * [collections] are the library's collections, used to exclude titles. Empty if that list could not be loaded.
      */
+    @Suppress("LongParameterList")
     data class PickLibrary(
         val library: Library,
         val genres: List<String>,
@@ -60,6 +76,10 @@ sealed interface EditorStep {
         val pane: LibraryPane = LibraryPane.MAIN,
         val draftFilter: MediaFilter? = null,
         val collections: List<Collection> = emptyList(),
+        val query: String = "",
+        val networks: List<String> = emptyList(),
+        val studios: List<String> = emptyList(),
+        val labels: List<String> = emptyList(),
     ) : EditorStep
     data class PickCollection(
         val library: Library,
@@ -144,6 +164,7 @@ fun modesFor(): List<ChannelMode> = listOf(
     ChannelMode.LIBRARY,
     ChannelMode.COLLECTION,
     ChannelMode.PLAYLIST,
+    ChannelMode.RECENTLY_ADDED,
 )
 
 /** Picker mode for an existing channel's source, or null when Edit Selections cannot open it (a union or recently added). */

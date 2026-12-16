@@ -98,7 +98,8 @@ fun mimeFor(container: String?): String? = when (container?.lowercase()) {
  * Client-side evaluation of a MediaFilter against normalized items (proposal 6.2: no tag-id round trips).
  * A missing year fails a decade or year bound. A decade and a year range both have to match.
  */
-fun MediaFilter.matches(item: MediaItem): Boolean = matchesYears(item.year) && matchesTags(item)
+fun MediaFilter.matches(item: MediaItem): Boolean =
+    matchesYears(item.year) && matchesTags(item) && matchesRuntime(item)
 
 private fun MediaFilter.matchesYears(year: Int?): Boolean {
     val decades = decadeSet()
@@ -113,7 +114,18 @@ private fun MediaFilter.matchesTags(item: MediaItem): Boolean {
     val studioOk = studios.isEmpty() || item.studioOrNull().matchesAny(studios)
     val networkOk = networks.isEmpty() || (item as? Show)?.network.matchesAny(networks)
     val ratingOk = contentRatings.isEmpty() || item.contentRating.matchesAny(contentRatings)
-    return genreOk && studioOk && networkOk && ratingOk
+    val labelOk = labels.isEmpty() || item.labels.any { l -> labels.any { wanted -> wanted.equals(l, ignoreCase = true) } }
+    return genreOk && studioOk && networkOk && ratingOk && labelOk
+}
+
+private fun MediaFilter.matchesRuntime(item: MediaItem): Boolean {
+    val min = minRuntimeMinutes
+    val max = maxRuntimeMinutes
+    if ((min == null && max == null) || item !is Playable) return true
+    val mins = item.runtime.inWholeMinutes
+    val minOk = min == null || mins >= min
+    val maxOk = max == null || mins <= max
+    return minOk && maxOk
 }
 
 /**

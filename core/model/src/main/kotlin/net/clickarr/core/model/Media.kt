@@ -66,6 +66,7 @@ sealed interface MediaItem {
     val genres: List<String>
     val year: Int?
     val contentRating: String? get() = null
+    val labels: List<String> get() = emptyList()
 }
 
 @Suppress("LongParameterList")
@@ -83,6 +84,7 @@ data class Show(
     /** The server's synopsis, for the guide's preview card. */
     val summary: String? = null,
     override val contentRating: String? = null,
+    override val labels: List<String> = emptyList(),
 ) : MediaItem
 
 @Serializable
@@ -131,6 +133,7 @@ data class Movie(
     override val contentRating: String? = null,
     /** Original theatrical or release date (Plex originallyAvailableAt, Jellyfin PremiereDate). */
     val airDate: LocalDate? = null,
+    override val labels: List<String> = emptyList(),
 ) : MediaItem, Playable
 
 @Serializable
@@ -153,6 +156,7 @@ data class Video(
     val summary: String? = null,
     override val contentRating: String? = null,
     val airDate: LocalDate? = null,
+    override val labels: List<String> = emptyList(),
 ) : MediaItem, Playable
 
 /** [itemCount] is how many titles the server says it holds, when it says (Plex childCount, Jellyfin ChildCount). */
