@@ -5,6 +5,12 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ## [Unreleased]
 
+## 2026.12.15.3
+
+### Fixed
+
+- Playback quality: restored ExoPlayer's default `LoadControl` buffering (preventing buffer starvation and low-resolution HLS ABR lock-in), exact `SeekParameters.DEFAULT` seeking (fixing `PREVIOUS_SYNC` keyframe offset re-seek jitter loops and open-GOP artifacts on HEVC MKVs), hardware-preferred default renderer setup (removing silent CPU software decoder fallback), and `DeviceProfiles` audio capability probing (restoring AC-3/E-AC-3 Direct Play on stereo HDMI TVs and stopping HDMI EDID from advertising raw DTS/TrueHD bitstreams); pinned Plex HLS transcodes to `videoQuality=100` with `autoAdjustQuality=0` and disabled `directStream` when video cannot be direct-streamed; kept display refresh-rate matching active in the Guide inset and stopped `PlaybackVideoLayer` from recomposing on 10-second playback position ticks.
+
 ## 2026.12.15.2
 
 ### Added

@@ -25,6 +25,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import net.clickarr.core.model.ChannelId
 import net.clickarr.feature.player.InsetStatusOverlay
 import net.clickarr.feature.player.PlayerVideoSurface
@@ -71,22 +73,25 @@ fun PlaybackVideoLayer(
     insetBounds: Rect?,
     modifier: Modifier = Modifier,
 ) {
-    if (mode == VideoHostMode.FULLSCREEN) {
+    if (mode != VideoHostMode.HIDDEN) {
         val frameRateMatch by viewModel.frameRateMatch.collectAsState()
         val videoFrameRate by viewModel.engine.videoFrameRate.collectAsState()
         MatchDisplayRefreshRate(frameRateMatch, videoFrameRate)
     }
     HostLifecycle(viewModel, mode)
     NavPauseEffect(viewModel, mode)
-    val tune by viewModel.tune.collectAsState()
+    val activeScreenOn by remember(viewModel) {
+        viewModel.tune
+            .map { it.status == TuneStatus.Playing || it.status == TuneStatus.Loading || it.status == TuneStatus.Filler }
+            .distinctUntilChanged()
+    }.collectAsState(initial = true)
     val inset = insetBounds.takeIf { mode == VideoHostMode.INSET }
     val surfaceModifier = when {
         mode == VideoHostMode.FULLSCREEN -> Modifier.fillMaxSize()
         inset != null -> insetModifier(inset)
         else -> Modifier.size(0.dp)
     }
-    val keepScreenOn = mode != VideoHostMode.HIDDEN &&
-        (tune.status == TuneStatus.Playing || tune.status == TuneStatus.Loading || tune.status == TuneStatus.Filler)
+    val keepScreenOn = mode != VideoHostMode.HIDDEN && activeScreenOn
     Box(modifier.fillMaxSize().focusProperties { canFocus = false }) {
         PlayerVideoSurface(
             engine = viewModel.engine,
@@ -95,6 +100,7 @@ fun PlaybackVideoLayer(
             modifier = surfaceModifier,
         )
         if (inset != null) {
+            val tune by viewModel.tune.collectAsState()
             Box(insetModifier(inset)) {
                 InsetStatusOverlay(tune, Modifier.fillMaxSize())
             }

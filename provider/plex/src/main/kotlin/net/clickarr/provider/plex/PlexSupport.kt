@@ -49,7 +49,8 @@ internal class PlexTranscodeInput(
 internal suspend fun plexTranscodeSource(i: PlexTranscodeInput): PlaybackSource.Hls {
     // A transcode starts at the offset on the server, so a separate subtitle file would be out of step;
     // the chosen track is burned into the picture instead, and "none" keeps a Plex default out of it.
-    // directStream MUST be 0 when burning subtitles, or PMS remuxes H.264 video without burning them.
+    // directStream MUST be 0 when burning subtitles or when video cannot be direct-streamed (including
+    // forceTranscode after a decode error), or PMS remuxes video untouched.
     Log.i("Plex") {
         "transcode ${i.metadata.title}: ${i.media?.container}/${i.media?.videoCodec}/${i.media?.audioCodec}, " +
             "mediaIndex=${i.mediaIndex} audio=${i.audioId}, subtitles [${i.tracks}], " +
@@ -57,6 +58,7 @@ internal suspend fun plexTranscodeSource(i: PlexTranscodeInput): PlaybackSource.
     }
     plexSyncPartStreams(i.http, i.base, i.part, i.subtitles, i.burn, i.audioId)
     val session = UUID.randomUUID().toString()
+    val canRemuxVideo = i.burn == null && i.media != null && i.profile.canDirectStreamVideo(i.media)
     val hls = PlexHttp.url(
         i.base,
         "/video/:/transcode/universal/start.m3u8",
@@ -65,12 +67,14 @@ internal suspend fun plexTranscodeSource(i: PlexTranscodeInput): PlaybackSource.
         "partIndex" to "0",
         "protocol" to "hls",
         "directPlay" to "0",
-        "directStream" to if (i.burn != null) "0" else "1",
+        "directStream" to if (canRemuxVideo) "1" else "0",
         "hasMDE" to "1",
         "fastSeek" to "1",
         "offset" to i.startAt.inWholeSeconds.toString(),
         "session" to session,
         "videoResolution" to "${i.profile.maxWidth}x${i.profile.maxHeight}",
+        "videoQuality" to "100",
+        "autoAdjustQuality" to "0",
         "maxVideoBitrate" to i.profile.maxBitrateKbps?.toString(),
         "audioStreamID" to i.audioId?.toString(),
         "subtitles" to if (i.burn != null) "burn" else "none",
@@ -82,11 +86,7 @@ internal suspend fun plexTranscodeSource(i: PlexTranscodeInput): PlaybackSource.
         "X-Plex-Product" to "Clickarr",
         "X-Plex-Token" to i.token,
     )
-    val delivery = if (i.burn == null && i.media != null && i.profile.canDirectStreamVideo(i.media)) {
-        StreamDelivery.REMUX
-    } else {
-        StreamDelivery.TRANSCODE
-    }
+    val delivery = if (canRemuxVideo) StreamDelivery.REMUX else StreamDelivery.TRANSCODE
     return PlaybackSource.Hls(
         url = hls.toString(),
         headers = emptyMap(),

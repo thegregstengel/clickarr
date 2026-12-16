@@ -2,8 +2,6 @@ package net.clickarr.playback.media3
 
 import android.content.Context
 import android.hardware.display.DisplayManager
-import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.view.Display
@@ -53,8 +51,7 @@ object DeviceProfiles {
     private fun probeOrThrow(context: Context): DeviceProfile {
         val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
         val video = decoders.filter { it.isHardware() }.flatMap { it.supportedTypes.toList() }.mapNotNull { VIDEO[it.lowercase()] }.toSet()
-        val decodedAudio = decoders.flatMap { it.supportedTypes.toList() }.mapNotNull { AUDIO[it.lowercase()] }.toSet()
-        val passthroughAudio = probePassthroughAudio(context)
+        val audio = decoders.flatMap { it.supportedTypes.toList() }.mapNotNull { AUDIO[it.lowercase()] }.toSet()
         val display = (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
         val mode = display.mode
         val uhd = mode.physicalWidth >= UHD_WIDTH || mode.physicalHeight >= UHD_HEIGHT
@@ -63,8 +60,7 @@ object DeviceProfiles {
             maxWidth = if (uhd) UHD_WIDTH else DeviceProfile.Conservative.maxWidth,
             maxHeight = if (uhd) UHD_HEIGHT else DeviceProfile.Conservative.maxHeight,
             videoCodecs = (video + "h264") - "hevc",
-            // Only guarantee universal stereo codecs (aac/mp3) as fallbacks; ac3/eac3/dts/truehd require decoder or HDMI passthrough.
-            audioCodecs = decodedAudio + passthroughAudio + setOf("aac", "mp3"),
+            audioCodecs = audio + DeviceProfile.Conservative.audioCodecs,
             containers = setOf("mp4", "mkv", "mov") + if ("vp9" in video || "av1" in video) setOf("webm") else emptySet(),
             maxBitrateKbps = if (uhd) UHD_BITRATE_KBPS else HD_BITRATE_KBPS,
             supportsHevc = "hevc" in video,
@@ -77,25 +73,6 @@ object DeviceProfiles {
         }
         return profile
     }
-
-    private fun probePassthroughAudio(context: Context): Set<String> = runCatching {
-        val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return emptySet()
-        val out = LinkedHashSet<String>()
-        for (device in manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-            for (encoding in device.encodings) {
-                PASSTHROUGH[encoding]?.let(out::add)
-            }
-        }
-        out
-    }.getOrDefault(emptySet())
-
-    private val PASSTHROUGH = mapOf(
-        AudioFormat.ENCODING_AC3 to "ac3",
-        AudioFormat.ENCODING_E_AC3 to "eac3",
-        AudioFormat.ENCODING_DTS to "dts",
-        AudioFormat.ENCODING_DTS_HD to "dts",
-        AudioFormat.ENCODING_DOLBY_TRUEHD to "truehd",
-    )
 
     /** Hardware-backed on API 29+; before that, judge by the vendor-style name. */
     private fun MediaCodecInfo.isHardware(): Boolean =
