@@ -104,8 +104,14 @@ internal data class PlexPart(
     val key: String? = null,
     val duration: Long? = null,
     val container: String? = null,
+    val accessible: Boolean? = null,
+    val exists: Boolean? = null,
     @SerialName("Stream") val streams: List<PlexStream> = emptyList(),
 )
+
+internal fun PlexPart.isAvailable(): Boolean = accessible != false && exists != false
+
+internal fun PlexMedia.isAvailable(): Boolean = parts.isNotEmpty() && parts.all { it.isAvailable() }
 
 /** One track of a part. streamType 1 is video, 2 audio, 3 subtitle; a subtitle with a [key] is a separate file. */
 @Serializable

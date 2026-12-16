@@ -112,13 +112,23 @@ class Media3PlayerEngine(
                         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                     val detail = http?.let { " HTTP ${it.responseCode} on ${it.dataSpec.uri.path}" }.orEmpty()
                     Log.w(TAG, error) { "ExoPlayer error ${error.errorCodeName}$detail" }
-                    val recoverable = error.errorCode in IO_ERRORS || error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                    val directUnavailable = http != null &&
+                        http.responseCode in DIRECT_UNAVAILABLE_HTTP &&
+                        loaded is PlaybackSource.DirectPlay
+                    val message = if (directUnavailable) {
+                        "Media server returned HTTP ${http!!.responseCode} — file may be offline or unavailable"
+                    } else {
+                        error.errorCodeName
+                    }
+                    val missingDirect = http?.responseCode == HTTP_NOT_FOUND && loaded is PlaybackSource.DirectPlay
+                    val recoverable = !missingDirect &&
+                        (error.errorCode in IO_ERRORS || error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW)
                     val decodeFallback = error.errorCode in DECODE_OR_PARSE_ERRORS && loaded is PlaybackSource.DirectPlay
                     _events.tryEmit(
                         PlayerEvent.Tagged(
                             loadId,
                             PlayerEvent.Error(
-                                error.errorCodeName,
+                                message,
                                 recoverable = recoverable,
                                 fallbackToTranscode = decodeFallback,
                             ),
@@ -378,5 +388,7 @@ class Media3PlayerEngine(
         private val IO_ERRORS = 2000..2999
         /** Media3's parsing (3000..3999) and decoding (4000..4999) codes; trigger Direct Play -> transcode fallback. */
         private val DECODE_OR_PARSE_ERRORS = 3000..4999
+        private const val HTTP_NOT_FOUND = 404
+        private val DIRECT_UNAVAILABLE_HTTP = setOf(HTTP_NOT_FOUND, 503)
     }
 }

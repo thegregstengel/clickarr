@@ -34,6 +34,7 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ### Fixed
 
+- Plex & playback resilience: parsed Plex `Part.accessible` and `Part.exists` flags so multi-version items automatically skip unavailable/offline files, annotated offline versions in Audio & video, surfaced clear unavailable-file errors on Plex offline parts and Direct Play HTTP 404/503 responses instead of opaque `ERROR_CODE_IO_BAD_HTTP_STATUS` retries, and promoted due pending cutovers before rendering Diagnostics channel snapshots.
 - Player: tapping OK twice now toggles the channel overlay open and closed instead of opening Audio & video; Left focuses the Audio & video gear on the first press.
 - Player: filler/promo gap countdowns, overlay progress bars, and clocks now tick live every second instead of freezing.
 - Playback: tagged Media3 events with a per-load generation ID so stale events from an earlier channel cannot corrupt a newly tuned channel, added automatic Direct Play-to-transcode fallback on decode/parse errors, applied preferred audio language on Direct Play, retried transient `playbackSource` failures once, fixed HLS watch-progress reporting in `WatchReporter`, prevented `PromoDirector`'s theme player from fighting main audio focus, resynced live TV cleanly when returning from Settings, restricted display refresh-rate switching to full screen, and stopped forcing `keepScreenOn` while paused or hidden.
