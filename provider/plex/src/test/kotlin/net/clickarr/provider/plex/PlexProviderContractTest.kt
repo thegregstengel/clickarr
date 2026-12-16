@@ -141,11 +141,15 @@ class PlexProviderContractTest : MediaProviderContractTest() {
         val on = plex().playbackSource(ref("103"), DeviceProfile.Conservative, 0.minutes, CaptionRequest("eng")).value()
         on.url shouldContain "subtitles=burn"
         on.url shouldContain "directStream=0"
+        on.url shouldContain "videoQuality=100"
+        on.url shouldContain "autoAdjustQuality=0"
         on.url shouldContain "subtitleStreamID=9304"
         fixtures.requests.any { it.method == "PUT" && it.path!!.startsWith("/library/parts/2003?subtitleStreamID=9304") } shouldBe true
         val off = plex().playbackSource(ref("103"), DeviceProfile.Conservative, 0.minutes).value()
         off.url shouldContain "subtitles=none"
-        off.url shouldContain "directStream=1"
+        off.url shouldContain "directStream=0"
+        off.url shouldContain "videoQuality=100"
+        off.url shouldContain "autoAdjustQuality=0"
         off.url shouldNotContain "subtitleStreamID"
     }
 
@@ -290,15 +294,18 @@ class PlexProviderContractTest : MediaProviderContractTest() {
         val remux = p.playbackSource(ref("103"), audioOnlyMismatch, 0.minutes).value()
         remux.shouldBeInstanceOf<PlaybackSource.Hls>()
         remux.delivery shouldBe net.clickarr.provider.api.StreamDelivery.REMUX
+        remux.url shouldContain "directStream=1"
 
         val burn = p.playbackSource(ref("103"), audioOnlyMismatch, 0.minutes, CaptionRequest("eng")).value()
         burn.shouldBeInstanceOf<PlaybackSource.Hls>()
         burn.delivery shouldBe net.clickarr.provider.api.StreamDelivery.TRANSCODE
+        burn.url shouldContain "directStream=0"
 
         // Video resolution/codec mismatch transcodes even without captions.
         val transcode = p.playbackSource(ref("103"), DeviceProfile.Conservative, 0.minutes).value()
         transcode.shouldBeInstanceOf<PlaybackSource.Hls>()
         transcode.delivery shouldBe net.clickarr.provider.api.StreamDelivery.TRANSCODE
+        transcode.url shouldContain "directStream=0"
     }
 
     @Test

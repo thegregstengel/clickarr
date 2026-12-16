@@ -13,10 +13,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -49,18 +46,7 @@ class Media3PlayerEngine(
     // Never follow redirects on media, subtitle, or theme URLs because server tokens may travel in query parameters.
     private val safeHttp = okHttp.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val dataSourceFactory = OkHttpDataSource.Factory(safeHttp).setUserAgent(userAgent)
-    private val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(
-            /* minBufferMs= */ MIN_BUFFER_MS,
-            /* maxBufferMs= */ MAX_BUFFER_MS,
-            /* bufferForPlaybackMs= */ BUFFER_FOR_PLAYBACK_MS,
-            /* bufferForPlaybackAfterRebufferMs= */ BUFFER_AFTER_REBUFFER_MS,
-        )
-        .setBackBuffer(/* backBufferDurationMs= */ BACK_BUFFER_MS, /* retainBackBufferFromKeyframe= */ true)
-        .build()
-    private val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
-    private val exo: ExoPlayer = ExoPlayer.Builder(context, renderersFactory)
-        .setLoadControl(loadControl)
+    private val exo: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory))
         .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
         .setAudioAttributes(
@@ -178,14 +164,6 @@ class Media3PlayerEngine(
             }
             .build()
         Log.i(TAG) { "load ${Redact.apply(source.url)} at ${source.startAt}" }
-        // Fast keyframe seek on direct play live tune-in avoids decoding seconds of GOP frames before frame 1.
-        exo.setSeekParameters(
-            if (source is PlaybackSource.DirectPlay && source.startAt > Duration.ZERO) {
-                SeekParameters.PREVIOUS_SYNC
-            } else {
-                SeekParameters.DEFAULT
-            },
-        )
         player.setMediaItem(item, source.startAt.inWholeMilliseconds)
         player.prepare()
     }
@@ -378,12 +356,6 @@ class Media3PlayerEngine(
 
     companion object {
         private const val TAG = "Media3"
-        /** Fast startup and TV-stick-safe RAM ceiling (vs Media3 defaults of 2500ms / 5000ms / 50000ms). */
-        private const val MIN_BUFFER_MS = 10_000
-        private const val MAX_BUFFER_MS = 20_000
-        private const val BUFFER_FOR_PLAYBACK_MS = 600
-        private const val BUFFER_AFTER_REBUFFER_MS = 1_500
-        private const val BACK_BUFFER_MS = 5_000
         /** Media3's input and output codes (network, HTTP status, missing segment); worth reconnecting for. */
         private val IO_ERRORS = 2000..2999
         /** Media3's parsing (3000..3999) and decoding (4000..4999) codes; trigger Direct Play -> transcode fallback. */
