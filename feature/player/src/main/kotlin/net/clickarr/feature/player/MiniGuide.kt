@@ -20,11 +20,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import kotlinx.datetime.Instant
-import net.clickarr.core.model.ChannelIcon
+import net.clickarr.core.model.ArtworkRef
+import net.clickarr.ui.design.ChannelIconMark
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrTextStyles
-import net.clickarr.ui.design.GlyphIcon
 
 /**
  * Scrollable bottom mini-guide over live video. Left/Right steps through programs; Up/Down peeks at other
@@ -36,6 +36,7 @@ fun MiniGuide(
     now: Instant,
     isCurrentChannel: Boolean,
     modifier: Modifier = Modifier,
+    artUrl: (ArtworkRef) -> String? = { null },
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(guide.channel.id, guide.index) {
@@ -53,7 +54,12 @@ fun MiniGuide(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(guide.channel.number.toString(), style = ClickarrTextStyles.RowTitle, color = ClickarrColors.AccentGlow)
-            (guide.channel.icon as? ChannelIcon.Glyph)?.let { GlyphIcon(it.name, 22.dp, tint = ClickarrColors.TextSecondary) }
+            ChannelIconMark(
+                icon = guide.channel.icon,
+                size = 24.dp,
+                tint = ClickarrColors.TextSecondary,
+                artContent = { ref -> ChannelArtLogo(ref, artUrl) },
+            )
             Text(guide.channel.name.uppercase(), style = ClickarrTextStyles.LabelAllCaps, color = ClickarrColors.TextPrimary)
             val hint = if (isCurrentChannel) "Up/Down: browse channels" else "OK: tune to channel ${guide.channel.number}"
             Text("·  $hint", style = ClickarrTextStyles.Caption, color = ClickarrColors.TextMuted)

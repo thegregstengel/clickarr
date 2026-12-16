@@ -36,16 +36,25 @@ internal data class PlexDirectory(
     val type: String = "",
     val title: String = "",
     val uuid: String? = null,
+    val agent: String? = null,
+    val scanner: String? = null,
 )
 
 @Serializable
 internal data class PlexTag(val tag: String = "")
 
 @Serializable
+internal data class PlexImage(
+    val type: String? = null,
+    val url: String? = null,
+)
+
+@Serializable
 internal data class PlexMetadata(
     val ratingKey: String,
     val key: String? = null,
     val type: String = "",
+    val subtype: String? = null,
     val title: String = "",
     val year: Int? = null,
     val studio: String? = null,
@@ -60,6 +69,7 @@ internal data class PlexMetadata(
     val index: Int? = null,
     val parentIndex: Int? = null,
     val parentRatingKey: String? = null,
+    val parentTitle: String? = null,
     val grandparentRatingKey: String? = null,
     val grandparentTitle: String? = null,
     val leafCount: Int? = null,
@@ -72,6 +82,7 @@ internal data class PlexMetadata(
     @SerialName("Genre") val genres: List<PlexTag> = emptyList(),
     @SerialName("Label") val labels: List<PlexTag> = emptyList(),
     @SerialName("Media") val media: List<PlexMedia> = emptyList(),
+    @SerialName("Image") val images: List<PlexImage> = emptyList(),
 )
 
 @Serializable

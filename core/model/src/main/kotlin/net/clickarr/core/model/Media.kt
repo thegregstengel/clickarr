@@ -20,7 +20,7 @@ data class ServerInfo(
 )
 
 @Serializable
-enum class LibraryKind { MOVIES, SHOWS, OTHER }
+enum class LibraryKind { MOVIES, SHOWS, MUSIC_VIDEOS, HOME_VIDEOS, OTHER }
 
 @Serializable
 data class Library(val ref: MediaRef, val name: String, val kind: LibraryKind)
@@ -35,6 +35,8 @@ data class Artwork(
     val backdrop: ArtworkRef? = null,
     /** Theme music (the server's show theme), played under the "Coming up next" promo. Audio, not an image. */
     val theme: ArtworkRef? = null,
+    /** Transparent show, movie, or network clear-logo for channel bugs and title treatments. */
+    val logo: ArtworkRef? = null,
 )
 
 @Serializable
@@ -128,6 +130,28 @@ data class Movie(
     val summary: String? = null,
     override val contentRating: String? = null,
     /** Original theatrical or release date (Plex originallyAvailableAt, Jellyfin PremiereDate). */
+    val airDate: LocalDate? = null,
+) : MediaItem, Playable
+
+@Serializable
+enum class VideoKind { MUSIC_VIDEO, HOME_VIDEO, TRAILER, BUMPER, OTHER }
+
+/** A standalone video clip: music video, home video, trailer, or station bumper. */
+@Suppress("LongParameterList")
+@Serializable
+data class Video(
+    override val ref: MediaRef,
+    override val title: String,
+    override val artwork: Artwork = Artwork(),
+    override val genres: List<String> = emptyList(),
+    override val year: Int? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val kind: VideoKind = VideoKind.OTHER,
+    override val runtime: Duration,
+    override val media: List<MediaVersion> = emptyList(),
+    val summary: String? = null,
+    override val contentRating: String? = null,
     val airDate: LocalDate? = null,
 ) : MediaItem, Playable
 

@@ -6,6 +6,7 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.Collection
 import net.clickarr.core.model.EpisodeRuns
@@ -19,6 +20,8 @@ import net.clickarr.core.model.Playlist
 import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
+import net.clickarr.core.model.VideoKind
 import org.junit.jupiter.api.Test
 
 class SuggestionRulesTest {
@@ -305,5 +308,43 @@ class SuggestionRulesTest {
         )
         plan.map { it.name } shouldContain "Recently Added"
         plan.size shouldBe ChannelSuggester.MAX
+    }
+
+    @Test
+    fun `music video and home video libraries suggest MTV and Home Movies when populated`() {
+        val musicLib = Library(ref("mv"), "Music Videos", LibraryKind.MUSIC_VIDEOS)
+        val homeLib = Library(ref("hv"), "Home Videos", LibraryKind.HOME_VIDEOS)
+        val mv = Video(ref("mv1"), "Take On Me", artist = "a-ha", kind = VideoKind.MUSIC_VIDEO, runtime = 225.seconds)
+        val hv = Video(ref("hv1"), "Summer 99", kind = VideoKind.HOME_VIDEO, runtime = 180.seconds)
+
+        val populated = scan(movies = ballast()).copy(
+            musicVideos = mapOf(musicLib to listOf(mv)),
+            homeVideos = mapOf(homeLib to listOf(hv)),
+        )
+        val plan = SuggestionRules.plan(populated)
+        val mtv = plan.first { it.name == "MTV" }
+        mtv.icon shouldBe ChannelIcon.Badge("MTV", "Music TV", 0xFFF43F5EL)
+        mtv.source shouldBe ProgrammingSource.Library(musicLib.ref)
+        mtv.order shouldBe OrderingMode.SHUFFLE
+        mtv.reason shouldBe "1 music videos, shuffled"
+
+        val home = plan.first { it.name == "Home Movies" }
+        home.icon shouldBe ChannelIcon.Glyph("video")
+        home.source shouldBe ProgrammingSource.Library(homeLib.ref)
+        home.order shouldBe OrderingMode.SHUFFLE
+        home.reason shouldBe "1 home videos, shuffled"
+
+        // Empty scanned libraries produce no video channel suggestions.
+        val empty = scan(movies = ballast()).copy(
+            musicVideos = mapOf(musicLib to emptyList()),
+            homeVideos = mapOf(homeLib to emptyList()),
+        )
+        SuggestionRules.plan(empty).map { it.name } shouldNotContain "MTV"
+        SuggestionRules.plan(empty).map { it.name } shouldNotContain "Home Movies"
+
+        // Explicitly provided library lists also work without video lists.
+        val explicit = scan().copy(musicVideoLibraries = listOf(musicLib), homeVideoLibraries = listOf(homeLib))
+        SuggestionRules.plan(explicit).map { it.name } shouldContain "MTV"
+        SuggestionRules.plan(explicit).map { it.name } shouldContain "Home Movies"
     }
 }

@@ -7,6 +7,11 @@ second release the same day); the household protocol, scheduler, and database ca
 
 ### Added
 
+- **Broadcast television identity (scheduler v4)**:
+  - **Channel logos, network badges, corner station bugs & MTV lower-third chyrons (#32)**: added transparent clear-logo parsing from Plex and Jellyfin (`Artwork.logo`), 12 curated broadcast network badges (`MTV`, `HBO`, `80s`, `90s`, `SCI-FI`, `TOON`, `CINE`, `COMEDY`, `DOCS`, `HORROR`, `RETRO`, `LIVE`) rendered across the Guide, overlays, mini-guide, Settings, and Channel Editor, a translucent bottom-right **Station bug watermark** (`Fade` / `Always` / `Off`), and **MTV-style lower-third chyrons** sliding in at the start and end of programs.
+  - **Deterministic trailer & bumper gap fillers (#33)**: added `FillerScheduler`, per-channel `FillerConfig`, Plex extras & Jellyfin `LocalTrailers` support, live video trailer/bumper playback between padded programs with an `UP NEXT` HUD, and an upgraded kinetic broadcast promo card with live countdown progress.
+  - **Time-block daypart schedules & appointment overrides (#34)**: added `BroadcastScheduleStrategy` with DST-safe local-time `DaypartBlock`s and fixed-time `AppointmentOverride`s, multi-lineup household sync, and a 4-block daypart schedule toggle in the Channel Editor.
+  - **Music videos & home videos (#37)**: added `LibraryKind.MUSIC_VIDEOS`, `LibraryKind.HOME_VIDEOS`, and first-class `Video` items across Plex, Jellyfin, Room cache, Channel Editor, and Suggest channels (automatically suggesting **MTV** and **Home Movies** channels when those libraries exist).
 - **Cable & streaming remote mastery**:
   - **Last Channel / Recall** (`Key.LastChannel` and quick action in the player side panel) to bounce back to the previous channel.
   - **Start Over** (watch the current program from 0:00 on both Direct Play and HLS) and **Instant Replay (`-10s`) / Skip Forward (`+30s`)** via media rewind/fast-forward keys.

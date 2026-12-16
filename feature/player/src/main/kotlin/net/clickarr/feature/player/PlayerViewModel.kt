@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Instant
 import net.clickarr.core.common.AppTime
+import net.clickarr.core.model.ArtworkRef
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.inSeason
 import net.clickarr.data.AudioPrefs
@@ -36,6 +37,7 @@ import net.clickarr.playback.core.TuneRequests
 import net.clickarr.playback.core.TuneState
 import net.clickarr.playback.core.WatchReporter
 import net.clickarr.playback.media3.Media3PlayerEngine
+import net.clickarr.provider.api.ArtworkSize
 import net.clickarr.provider.api.CaptionRequest
 
 /**
@@ -59,6 +61,20 @@ class PlayerViewModel @Inject constructor(
     /** Settings, Playback, Match frame rate: off (default), seamless, or always. */
     val frameRateMatch: StateFlow<String> =
         deps.prefs.frameRateMatch.stateIn(viewModelScope, SharingStarted.Eagerly, DevicePrefs.FRAME_RATE_OFF)
+
+    /** Settings, Playback, Station bug watermark: fade (default), always, or off. */
+    val watermarkMode: StateFlow<String> =
+        deps.prefs.watermarkMode.stateIn(viewModelScope, SharingStarted.Eagerly, DevicePrefs.WATERMARK_FADE)
+
+    /** Settings, Playback, Broadcast lower-third chyrons during first/last 10s of a program. */
+    val mtvChyrons: StateFlow<Boolean> =
+        deps.prefs.mtvChyrons.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    /** Settings, Playback, Play trailers between programs during gaps. */
+    val fillerTrailers: StateFlow<Boolean> =
+        deps.prefs.fillerTrailers.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun artUrl(ref: ArtworkRef): String? = deps.provider(ref.provider)?.artworkUrl(ref, ArtworkSize.LOGO)
 
     private val captionLanguage: String? = runCatching { java.util.Locale.getDefault().isO3Language }.getOrNull()
 
@@ -86,6 +102,7 @@ class PlayerViewModel @Inject constructor(
                 deps.channels.byId(id)
             },
         ),
+        extraLineupsFor = { ch -> deps.channels.extraLineups(ch) },
     )
 
     val tune: StateFlow<TuneState> = controller.state
@@ -135,8 +152,9 @@ class PlayerViewModel @Inject constructor(
     /** Settings, Playback, Between programs: the "Coming up next" promo, or the plain countdown card. */
     private val promoOn: StateFlow<Boolean> = deps.prefs.betweenPrograms.map { it == DevicePrefs.BETWEEN_PROMO }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
-    private val promos = PromoDirector(context, deps, viewModelScope)
+    private val promos = PromoDirector(context, deps, engine, viewModelScope)
     val promo: StateFlow<PromoDirector.Promo?> = promos.promo
+    val activeFiller: StateFlow<PromoDirector.ActiveFiller?> = promos.activeFiller
 
     private val sleepAt = sleepPrefs.sleepAt.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val stillWatching =
@@ -180,7 +198,7 @@ class PlayerViewModel @Inject constructor(
         choiceProvider = { streams.currentChoice() }
         captionsProvider = { streams.currentCaptions(captions.value) }
         sleep.start()
-        promos.start(controller.state, promoOn)
+        promos.start(controller.state, promoOn, fillerTrailers)
         reporter.start(controller.state)
         viewModelScope.launch { captions.collect { on -> engine.setCaptions(on, captionLanguage) } }
         viewModelScope.launch {
@@ -270,11 +288,12 @@ class PlayerViewModel @Inject constructor(
     private fun loadMiniGuide(channel: Channel, currentAiring: Airing?) {
         viewModelScope.launch {
             val lineup = deps.channels.lineup(channel.lineup) ?: return@launch
-            val first = currentAiring ?: deps.strategy.airingAt(channel, lineup, deps.clock.now()) ?: return@launch
+            val extras = deps.channels.extraLineups(channel)
+            val first = currentAiring ?: deps.strategy.airingAt(channel, lineup, deps.clock.now(), extras) ?: return@launch
             val items = ArrayList<Airing>().apply { add(first) }
             var last = first
             while (items.size <= MINI_GUIDE_AHEAD) {
-                last = deps.strategy.next(channel, lineup, last) ?: break
+                last = deps.strategy.next(channel, lineup, last, extras) ?: break
                 items += last
             }
             hideOverlay()

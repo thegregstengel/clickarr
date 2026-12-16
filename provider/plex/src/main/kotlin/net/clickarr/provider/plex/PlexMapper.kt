@@ -16,6 +16,8 @@ import net.clickarr.core.model.NativeItemId
 import net.clickarr.core.model.Playlist
 import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
+import net.clickarr.core.model.VideoKind
 import net.clickarr.provider.api.parseIsoDate
 
 /** Plex wire types to normalized model. Pure functions; unit tested with fixtures. */
@@ -25,18 +27,44 @@ internal class PlexMapper(private val provider: ProviderId) {
     fun library(d: PlexDirectory) = Library(
         ref = ref(d.key),
         name = d.title,
-        kind = when (d.type) {
-            "movie" -> LibraryKind.MOVIES
-            "show" -> LibraryKind.SHOWS
-            else -> LibraryKind.OTHER
-        },
+        kind = classifyLibrary(d),
     )
+
+    private fun classifyLibrary(d: PlexDirectory): LibraryKind = when (d.type.lowercase()) {
+        "movie" -> classifyMovieSection(d)
+        "show" -> LibraryKind.SHOWS
+        "clip", "musicvideo" -> LibraryKind.MUSIC_VIDEOS
+        "artist", "music" -> if (looksLikeMusicVideos(d)) LibraryKind.MUSIC_VIDEOS else LibraryKind.OTHER
+        else -> LibraryKind.OTHER
+    }
+
+    private fun classifyMovieSection(d: PlexDirectory): LibraryKind {
+        val isPersonal = d.agent?.contains("none", ignoreCase = true) == true ||
+            d.scanner?.contains("Personal", ignoreCase = true) == true
+        return when {
+            !isPersonal -> LibraryKind.MOVIES
+            looksLikeMusicVideos(d) -> LibraryKind.MUSIC_VIDEOS
+            else -> LibraryKind.HOME_VIDEOS
+        }
+    }
+
+    private fun looksLikeMusicVideos(d: PlexDirectory): Boolean {
+        val hints = listOfNotNull(d.title, d.scanner, d.agent)
+        return hints.any { h ->
+            h.contains("music video", ignoreCase = true) || h.contains("musicvideo", ignoreCase = true)
+        } || d.scanner?.contains("clip", ignoreCase = true) == true
+    }
 
     fun artwork(m: PlexMetadata) = Artwork(
         poster = m.thumb?.let { ArtworkRef(provider, it) },
         thumb = m.thumb?.let { ArtworkRef(provider, it) },
         backdrop = (m.art ?: m.grandparentArt)?.let { ArtworkRef(provider, it) },
         theme = (m.theme ?: m.grandparentTheme)?.let { ArtworkRef(provider, it) },
+        logo = m.images
+            .firstOrNull { it.type.equals("clearLogo", ignoreCase = true) }
+            ?.url
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ArtworkRef(provider, it) },
     )
 
     fun show(m: PlexMetadata) = Show(
@@ -84,15 +112,38 @@ internal class PlexMapper(private val provider: ProviderId) {
         airDate = parseIsoDate(m.originallyAvailableAt),
     )
 
+    fun video(m: PlexMetadata, defaultKind: VideoKind = VideoKind.OTHER) = Video(
+        ref = ref(m.ratingKey),
+        title = m.title,
+        artwork = artwork(m),
+        genres = m.genres.map { it.tag },
+        year = m.year,
+        artist = m.grandparentTitle ?: m.parentTitle,
+        album = m.parentTitle?.takeIf { m.grandparentTitle != null },
+        kind = videoKind(m.subtype, defaultKind),
+        runtime = runtime(m),
+        media = versions(m),
+        summary = m.summary,
+        contentRating = m.contentRating?.trim()?.takeIf { it.isNotEmpty() },
+        airDate = parseIsoDate(m.originallyAvailableAt),
+    )
+
+    private fun videoKind(subtype: String?, defaultKind: VideoKind): VideoKind = when (subtype?.lowercase()) {
+        "trailer" -> VideoKind.TRAILER
+        "musicvideo" -> VideoKind.MUSIC_VIDEO
+        else -> defaultKind
+    }
+
     fun collection(m: PlexMetadata) = Collection(ref(m.ratingKey), m.title, itemCount = m.childCount)
 
     fun playlist(m: PlexMetadata) = Playlist(ref(m.ratingKey), m.title, itemCount = m.leafCount)
 
-    /** Episodes and movies become Playable; shows stay Show. Anything else is dropped. */
+    /** Episodes, movies, and clips become Playable; shows stay Show. Anything else is dropped. */
     fun item(m: PlexMetadata): MediaItem? = when (m.type) {
         "movie" -> movie(m)
         "episode" -> episode(m)
         "show" -> show(m)
+        "clip" -> video(m)
         else -> null
     }
 

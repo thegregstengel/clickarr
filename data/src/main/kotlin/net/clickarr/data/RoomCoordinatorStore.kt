@@ -5,16 +5,23 @@ import kotlinx.datetime.Instant
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import net.clickarr.core.database.CHANNEL_EXTRAS_PREFIX
 import net.clickarr.core.database.ClickarrDatabase
 import net.clickarr.core.database.HouseholdEntity
+import net.clickarr.core.database.SyncStateEntity
+import net.clickarr.core.database.channelExtrasKey
+import net.clickarr.core.database.encodeChannelExtras
 import net.clickarr.core.database.toEntities
 import net.clickarr.core.database.toEntity
+import net.clickarr.core.database.toExtras
 import net.clickarr.core.database.toLineup
 import net.clickarr.core.database.toModel
+import net.clickarr.core.model.Channel
 import net.clickarr.core.model.DeviceId
 import net.clickarr.core.model.Household
 import net.clickarr.core.model.HouseholdId
 import net.clickarr.core.model.HouseholdState
+import net.clickarr.core.model.referencedLineups
 import net.clickarr.core.secrets.SecretStore
 import net.clickarr.household.coordinator.CoordinatorStore
 import net.clickarr.household.coordinator.PairedDevice
@@ -38,7 +45,7 @@ class RoomCoordinatorStore(
     }
 
     suspend fun assemble(h: HouseholdEntity): HouseholdState {
-        val channels = db.channels().all().map { it.toModel() }
+        val channels = loadHydratedChannels(db)
         val snapshots = db.lineups().allSnapshots()
         val entries = snapshots.map { it.id }
             .chunked(SQL_IN_CHUNK)
@@ -77,12 +84,33 @@ class RoomCoordinatorStore(
         )
         db.household().replaceDevices(state.devices.map { it.toEntity() })
         db.household().replaceServers(state.servers.map { it.toEntity() })
+        syncLineups(state)
+        val t = now()
+        val existingChannels = db.channels().all().map { it.toModel() }
+        val incomingBaseChannels = state.channels.map { it.copy(schedule = null, filler = null) }
+        if (existingChannels != incomingBaseChannels) {
+            db.channels().replaceAll(state.channels.map { it.toEntity(t) })
+        }
+        syncChannelExtras(state.channels)
+        val incomingFavs = state.favorites.map { it.value }.toSet()
+        if (db.favorites().all().toSet() != incomingFavs) {
+            db.favorites().replaceAll(incomingFavs.toList())
+        }
+        val existingGroups = toChannelGroups(db.channelGroups().listGroups(), db.channelGroups().listMembers())
+        if (existingGroups != state.groups) {
+            val (groupRows, memberRows) = toGroupEntities(state.groups)
+            db.channelGroups().replaceAll(groupRows, memberRows)
+        }
+    }
+
+    private suspend fun syncLineups(state: HouseholdState) {
         // Lineup snapshots are immutable by UUID: only delete removed ones and insert brand-new ones
         // so starring a channel or renaming a group touches zero lineup_entry rows.
+        val referencedIds = state.channels.flatMap { it.referencedLineups() }.map { it.value }.toSet()
         val existingSnapshots = db.lineups().allSnapshots().associateBy { it.id }
         val incomingSnapshots = state.lineups.associateBy { it.id.value }
         existingSnapshots.keys.forEach { id ->
-            if (id !in incomingSnapshots) db.lineups().delete(id)
+            if (id !in incomingSnapshots && id !in referencedIds) db.lineups().delete(id)
         }
         state.lineups.forEach { l ->
             val current = existingSnapshots[l.id.value]
@@ -92,19 +120,22 @@ class RoomCoordinatorStore(
                 db.lineups().insert(snap, entries)
             }
         }
-        val t = now()
-        val existingChannels = db.channels().all().map { it.toModel() }
-        if (existingChannels != state.channels) {
-            db.channels().replaceAll(state.channels.map { it.toEntity(t) })
+    }
+
+    private suspend fun syncChannelExtras(channels: List<Channel>) {
+        val existing = db.syncState().byPrefix(CHANNEL_EXTRAS_PREFIX)
+            .filter { it.key.startsWith(CHANNEL_EXTRAS_PREFIX) }
+            .associate { it.key to it.value }
+        val incoming = buildMap {
+            channels.forEach { ch ->
+                ch.toExtras()?.let { put(channelExtrasKey(ch.id.value), encodeChannelExtras(it)) }
+            }
         }
-        val incomingFavs = state.favorites.map { it.value }.toSet()
-        if (db.favorites().all().toSet() != incomingFavs) {
-            db.favorites().replaceAll(incomingFavs.toList())
+        existing.keys.forEach { key ->
+            if (key !in incoming) db.syncState().delete(key)
         }
-        val existingGroups = toChannelGroups(db.channelGroups().listGroups(), db.channelGroups().listMembers())
-        if (existingGroups != state.groups) {
-            val (groupRows, memberRows) = toGroupEntities(state.groups)
-            db.channelGroups().replaceAll(groupRows, memberRows)
+        incoming.forEach { (key, value) ->
+            if (existing[key] != value) db.syncState().put(SyncStateEntity(key, value))
         }
     }
 

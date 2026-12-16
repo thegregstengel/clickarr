@@ -1,13 +1,17 @@
 package net.clickarr.provider.testing
 
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.test.runTest
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Outcome
+import net.clickarr.core.model.ArtworkRef
 import net.clickarr.core.model.LibraryKind
 import net.clickarr.core.model.MediaFilter
 import net.clickarr.core.model.ProgrammingSource
+import net.clickarr.core.model.VideoKind
+import net.clickarr.provider.api.ArtworkSize
 import net.clickarr.provider.api.DeviceProfile
 import net.clickarr.provider.api.MediaProvider
 import net.clickarr.provider.api.Page
@@ -74,5 +78,32 @@ class FakeMediaProviderContractTest : MediaProviderContractTest() {
         val p = FakeMediaProvider(failWith = ClickarrError.Unauthorized())
         (p.libraries() is Outcome.Failure) shouldBe true
         (p.playbackSource(p.library.movies.first().ref, DeviceProfile.Conservative, 1.minutes) is Outcome.Failure) shouldBe true
+    }
+
+    @Test
+    fun `music videos, home videos, trailers, and logo artwork URLs work`() = runTest {
+        val p = FakeMediaProvider()
+        val libs = p.libraries().value()
+        val musicLib = libs.first { it.kind == LibraryKind.MUSIC_VIDEOS }
+        val homeLib = libs.first { it.kind == LibraryKind.HOME_VIDEOS }
+
+        val musicVideos = p.videos(musicLib.ref).value().items
+        musicVideos.map { it.ref.id.value } shouldBe listOf("mv-vid-1", "mv-vid-2")
+        musicVideos.first().kind shouldBe VideoKind.MUSIC_VIDEO
+        musicVideos.first().artist shouldBe "a-ha"
+
+        val homeVideos = p.resolve(ProgrammingSource.Library(homeLib.ref)).value()
+        homeVideos.map { it.ref.id.value } shouldBe listOf("hv-1")
+
+        val bttf = p.library.movies.first { it.ref.id.value == "mv-bttf" }.ref
+        val trailers = p.trailers(bttf).value()
+        trailers.map { it.ref.id.value } shouldBe listOf("tr-bttf")
+        trailers.single().kind shouldBe VideoKind.TRAILER
+        (p.playbackSource(trailers.single().ref, DeviceProfile.Conservative, 0.minutes) is Outcome.Success) shouldBe true
+
+        val logoUrl = p.artworkUrl(ArtworkRef(p.id, "/art/office-logo"), ArtworkSize.LOGO)
+        logoUrl shouldContain "w=400"
+        logoUrl shouldContain "h=150"
+        logoUrl shouldContain "format=png"
     }
 }

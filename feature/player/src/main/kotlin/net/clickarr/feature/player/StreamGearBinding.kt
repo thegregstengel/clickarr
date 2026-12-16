@@ -2,6 +2,7 @@ package net.clickarr.feature.player
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.focus.FocusRequester
+import net.clickarr.core.model.ArtworkRef
 import net.clickarr.core.model.Channel
 
 /** Focus wiring for the overlay Audio & video gear (packs ChannelOverlay parameters for Detekt). */
@@ -32,11 +33,12 @@ data class PlayerFocusTargets(
     val transport: FocusRequester,
 )
 
-/** Gear and transport controls passed into the overlay together. */
+/** Gear, transport, and artwork hooks passed into the overlay together. */
 @Immutable
 data class OverlayControls(
     val gear: StreamGearBinding,
     val transport: TransportBinding,
+    val artUrl: (ArtworkRef) -> String? = { null },
 )
 
 /** Remote actions the player surface does not own itself. */

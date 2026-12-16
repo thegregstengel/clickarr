@@ -27,4 +27,8 @@ fun ProviderConnectionEntity.altUrlList(): List<String> = DbJson.json.decodeFrom
 
 fun Library.toEntity() = LibraryEntity(ref.provider.value, ref.id.value, name, kind.name)
 
-fun LibraryEntity.toModel() = Library(MediaRef(ProviderId(providerId), NativeItemId(nativeId)), name, LibraryKind.valueOf(kind))
+fun LibraryEntity.toModel() = Library(
+    MediaRef(ProviderId(providerId), NativeItemId(nativeId)),
+    name,
+    LibraryKind.entries.firstOrNull { it.name == kind } ?: LibraryKind.OTHER,
+)

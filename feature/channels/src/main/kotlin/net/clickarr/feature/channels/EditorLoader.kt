@@ -125,11 +125,24 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
         return leaves.map { EditorSourcesOps.describe(it, names) }
     }
 
-    /** Every page of movies or shows, so Library is not stuck on the first container page. */
+    /** Every page of movies, shows, or videos, so Library is not stuck on the first container page. */
     private suspend fun loadTitles(p: MediaProvider, lib: Library): Outcome<List<LibraryTitle>> {
         val outcome: Outcome<List<LibraryTitle>> = when (lib.kind) {
             LibraryKind.MOVIES -> allPages { p.movies(lib.ref, it) }.map { movies -> movies.map(::fromMovie) }
-            else -> allPages { p.shows(lib.ref, it) }.map { shows -> shows.map(::fromShow) }
+            LibraryKind.SHOWS -> allPages { p.shows(lib.ref, it) }.map { shows -> shows.map(::fromShow) }
+            LibraryKind.MUSIC_VIDEOS, LibraryKind.HOME_VIDEOS -> allPages { p.videos(lib.ref, it) }.map { videos ->
+                videos.map { v ->
+                    LibraryTitle(
+                        ref = v.ref,
+                        title = v.title,
+                        year = v.year,
+                        genres = v.genres,
+                        detail = listOfNotNull(v.artist, v.album).takeIf { it.isNotEmpty() }?.joinToString(" · "),
+                        contentRating = v.contentRating,
+                    )
+                }
+            }
+            LibraryKind.OTHER -> Outcome.Success(emptyList())
         }
         return when (outcome) {
             is Outcome.Success -> Outcome.Success(
@@ -154,7 +167,10 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
             is ProgrammingSource.Library -> libs.firstOrNull { it.ref == source.library }?.let { Outcome.Success(it to null) }
                 ?: Outcome.Failure(ClickarrError.NotFound("That library is no longer on this server"))
             is ProgrammingSource.Shows -> findLibraryWithRefs(libs.filter { it.kind == LibraryKind.SHOWS }, source.shows)
-            is ProgrammingSource.Explicit -> findLibraryWithRefs(libs.filter { it.kind == LibraryKind.MOVIES }, source.items)
+            is ProgrammingSource.Explicit -> findLibraryWithRefs(
+                libs.filter { it.kind in EXPLICIT_LIBRARY_KINDS },
+                source.items,
+            )
             is ProgrammingSource.Collection -> findLibraryForCollection(libs, source.ref).map { it to null }
             is ProgrammingSource.Playlist -> Outcome.Success(libs.first() to null)
             is ProgrammingSource.Union -> Outcome.Failure(
@@ -309,6 +325,11 @@ internal class EditorLoader(private val provider: () -> MediaProvider?) {
     companion object {
         private val KNOWN_RATINGS = listOf(
             "TV-Y", "TV-Y7", "TV-Y7-FV", "G", "TV-G", "PG", "TV-PG", "PG-13", "TV-14", "R", "TV-MA", "NC-17",
+        )
+        private val EXPLICIT_LIBRARY_KINDS = setOf(
+            LibraryKind.MOVIES,
+            LibraryKind.MUSIC_VIDEOS,
+            LibraryKind.HOME_VIDEOS,
         )
     }
 }

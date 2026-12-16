@@ -13,9 +13,11 @@ import net.clickarr.core.model.Playlist
 import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
 import net.clickarr.data.ChannelSuggester.Suggestion
 
 /** What the suggester read from the server, library by library. */
+@Suppress("LongParameterList")
 data class LibraryScan(
     val shows: Map<Library, List<Show>>,
     val movies: Map<Library, List<Movie>>,
@@ -23,8 +25,16 @@ data class LibraryScan(
     val playlists: List<Playlist>,
     val providerId: ProviderId? = null,
     val recentlyAddedCount: Int = 0,
+    val musicVideoLibraries: List<Library> = emptyList(),
+    val homeVideoLibraries: List<Library> = emptyList(),
+    val musicVideos: Map<Library, List<Video>> = emptyMap(),
+    val homeVideos: Map<Library, List<Video>> = emptyMap(),
 ) {
-    val titleCount: Int get() = shows.values.sumOf { it.size } + movies.values.sumOf { it.size }
+    val titleCount: Int
+        get() = shows.values.sumOf { it.size } +
+            movies.values.sumOf { it.size } +
+            musicVideos.values.sumOf { it.size } +
+            homeVideos.values.sumOf { it.size }
 }
 
 /**
@@ -71,6 +81,7 @@ object SuggestionRules {
         val out = ArrayList<Suggestion>()
         out += reruns(scan, t).take(MAX_RERUNS)
         out += recentlyAdded(scan, t)
+        out += videoChannels(scan)
         out += collections(scan, t).take(MAX_COLLECTIONS)
         out += themes(scan, t).take(MAX_THEMES)
         out += networks(scan, t).take(MAX_NETWORKS)
@@ -100,6 +111,36 @@ object SuggestionRules {
         )
     }
 
+    /** Music video ("MTV") and home video ("Home Movies") channels when those libraries have items. */
+    fun videoChannels(scan: LibraryScan): List<Suggestion> {
+        val out = ArrayList<Suggestion>()
+        activeVideoLibraries(scan.musicVideos, scan.musicVideoLibraries).forEachIndexed { index, (lib, count) ->
+            val name = if (index == 0) "MTV" else lib.name
+            val reason = count?.let { "$it music videos, shuffled" } ?: "Music videos, shuffled"
+            out += Suggestion(
+                name = name,
+                source = ProgrammingSource.Library(lib.ref),
+                icon = ChannelIcon.Badge("MTV", "Music TV", MTV_BADGE_ACCENT),
+                order = OrderingMode.SHUFFLE,
+                slotRounding = null,
+                reason = reason,
+            )
+        }
+        activeVideoLibraries(scan.homeVideos, scan.homeVideoLibraries).forEachIndexed { index, (lib, count) ->
+            val name = if (index == 0) "Home Movies" else lib.name
+            val reason = count?.let { "$it home videos, shuffled" } ?: "Home videos, shuffled"
+            out += Suggestion(
+                name = name,
+                source = ProgrammingSource.Library(lib.ref),
+                icon = glyph("video"),
+                order = OrderingMode.SHUFFLE,
+                slotRounding = null,
+                reason = reason,
+            )
+        }
+        return out
+    }
+
     /** One show, all its episodes, start to finish: the rerun channel, and the most asked-for kind. */
     fun reruns(scan: LibraryScan, t: Thresholds): List<Suggestion> =
         scan.shows.values.flatten()
@@ -122,14 +163,24 @@ object SuggestionRules {
             .sortedByDescending { it.first }
             .map { it.second }
 
-    /** One collection, unchanged: a movie library reads as films, anything else as shows. */
+    /** One collection, unchanged: a movie library reads as films, video libraries as videos, anything else as shows. */
     private fun singleCollection(entry: Pair<Library, Collection>, t: Thresholds): Pair<Int, Suggestion>? {
         val (lib, c) = entry
         if ((c.itemCount ?: Int.MAX_VALUE) < t.collectionItems) return null
-        val unit = if (lib.kind == LibraryKind.MOVIES) "movies" else "shows"
+        val unit = when (lib.kind) {
+            LibraryKind.MOVIES -> "movies"
+            LibraryKind.MUSIC_VIDEOS, LibraryKind.HOME_VIDEOS -> "videos"
+            else -> "shows"
+        }
+        val iconName = when (lib.kind) {
+            LibraryKind.MOVIES -> "film"
+            LibraryKind.MUSIC_VIDEOS -> "music"
+            LibraryKind.HOME_VIDEOS -> "video"
+            else -> "tv"
+        }
         val count = c.itemCount?.let { "$it $unit, " } ?: ""
         val suggestion = Suggestion(
-            c.name, ProgrammingSource.Collection(c.ref), glyph(if (unit == "movies") "film" else "tv"),
+            c.name, ProgrammingSource.Collection(c.ref), glyph(iconName),
             OrderingMode.SEQUENTIAL, null, "Your collection: ${count}in order",
         )
         return (c.itemCount ?: 0) to suggestion
@@ -301,16 +352,8 @@ object SuggestionRules {
         return if (alreadyFilm) studio else "$studio Movies"
     }
 
-    private fun countTagged(items: List<MediaItem>, tags: Set<String>): Int =
-        items.count { item -> item.genres.any { it.lowercase() in tags } }
-
-    /** Shuffled shows play two or three episodes in a row (the "Episodes in a row" setting); movies one at a time. */
-    private fun runsFor(unit: String): EpisodeRuns? = if (unit == "shows") EpisodeRuns(2, SHOW_RUN_MAX) else null
-
-    private fun glyphFor(genres: List<String>, fallback: String): String =
-        genres.firstNotNullOfOrNull { GENRE_GLYPHS[it.lowercase()] } ?: fallback
-
     const val SMALL_LIBRARY = 40
+    private const val MTV_BADGE_ACCENT = 0xFFF43F5EL
     private const val MAX_RERUNS = 4
     private const val MAX_COLLECTIONS = 4
     private const val MAX_THEMES = 5
@@ -321,7 +364,6 @@ object SuggestionRules {
     private const val DECADE = 10
     private const val CENTURY = 100
     private const val CENTURY_2000 = 2000
-    private const val SHOW_RUN_MAX = 3
     private val STUDIO_SUFFIXES = listOf("pictures", "films", "movies", "cinema", "studios", "animation", "entertainment")
 
     val SHOW_THEMES = listOf(
@@ -351,14 +393,42 @@ object SuggestionRules {
         Theme("Westerns", setOf("western"), "mountain"),
         Theme("War Movies", setOf("war"), "swords"),
     )
-
-    private val GENRE_GLYPHS = mapOf(
-        "comedy" to "laugh", "drama" to "drama", "horror" to "ghost", "science fiction" to "rocket", "sci-fi" to "rocket",
-        "action" to "swords", "adventure" to "compass", "romance" to "heart", "animation" to "baby", "children" to "baby",
-        "kids" to "baby", "family" to "baby", "documentary" to "video", "music" to "music", "sport" to "trophy", "sports" to "trophy",
-        "reality" to "users", "crime" to "skull", "thriller" to "zap", "fantasy" to "wand-sparkles", "war" to "swords",
-        "western" to "mountain", "history" to "history", "food" to "chef-hat", "cooking" to "chef-hat", "news" to "newspaper",
-    )
 }
 
+private const val SHOW_RUN_MAX = 3
+
+private val GENRE_GLYPHS = mapOf(
+    "comedy" to "laugh", "drama" to "drama", "horror" to "ghost", "science fiction" to "rocket", "sci-fi" to "rocket",
+    "action" to "swords", "adventure" to "compass", "romance" to "heart", "animation" to "baby", "children" to "baby",
+    "kids" to "baby", "family" to "baby", "documentary" to "video", "music" to "music", "sport" to "trophy", "sports" to "trophy",
+    "reality" to "users", "crime" to "skull", "thriller" to "zap", "fantasy" to "wand-sparkles", "war" to "swords",
+    "western" to "mountain", "history" to "history", "food" to "chef-hat", "cooking" to "chef-hat", "news" to "newspaper",
+)
+
 private fun glyph(name: String) = ChannelIcon.Glyph(name)
+
+private fun countTagged(items: List<MediaItem>, tags: Set<String>): Int =
+    items.count { item -> item.genres.any { it.lowercase() in tags } }
+
+/** Shuffled shows play two or three episodes in a row (the "Episodes in a row" setting); movies one at a time. */
+private fun runsFor(unit: String): EpisodeRuns? = if (unit == "shows") EpisodeRuns(2, SHOW_RUN_MAX) else null
+
+private fun glyphFor(genres: List<String>, fallback: String): String =
+    genres.firstNotNullOfOrNull { GENRE_GLYPHS[it.lowercase()] } ?: fallback
+
+private fun activeVideoLibraries(
+    scanned: Map<Library, List<Video>>,
+    explicit: List<Library>,
+): List<Pair<Library, Int?>> {
+    val seen = LinkedHashMap<Library, Int?>()
+    scanned.entries
+        .filter { (_, videos) -> videos.isNotEmpty() }
+        .sortedByDescending { (_, videos) -> videos.size }
+        .forEach { (lib, videos) -> seen[lib] = videos.size }
+    explicit.forEach { lib ->
+        if (lib !in seen && (lib !in scanned || scanned[lib].orEmpty().isNotEmpty())) {
+            seen[lib] = scanned[lib]?.size
+        }
+    }
+    return seen.entries.map { it.key to it.value }
+}

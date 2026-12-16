@@ -18,12 +18,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
-import net.clickarr.core.model.ChannelIcon
 import net.clickarr.feature.channels.SuggestViewModel.Step
+import net.clickarr.ui.design.ChannelIconMark
 import net.clickarr.ui.design.ClickarrColors
 import net.clickarr.ui.design.ClickarrDimens
 import net.clickarr.ui.design.ClickarrTextStyles
-import net.clickarr.ui.design.GlyphIcon
 
 /** Suggested channels from the library; tick the ones to keep, then create them all at once. */
 @Composable
@@ -80,7 +79,7 @@ private fun Pick(s: Step.Pick, vm: SuggestViewModel) {
                 supportingContent = { Text(sug.reason, style = ClickarrTextStyles.Caption, color = ClickarrColors.TextSecondary) },
                 leadingContent = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        (sug.icon as? ChannelIcon.Glyph)?.let { GlyphIcon(it.name, 28.dp) }
+                        ChannelIconMark(sug.icon, 28.dp)
                     }
                 },
                 trailingContent = { Text(if (on) "✓" else "", style = ClickarrTextStyles.RowTitle) },

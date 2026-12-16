@@ -11,6 +11,8 @@ import net.clickarr.core.model.NativeItemId
 import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.Season
 import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
+import net.clickarr.core.model.VideoKind
 
 fun MediaItem.toEntity(fetchedAt: Instant): MediaItemEntity {
     val base = MediaItemEntity(
@@ -55,14 +57,22 @@ fun MediaItem.toEntity(fetchedAt: Instant): MediaItemEntity {
             runtimeMs = runtime.inWholeMilliseconds,
             versions = DbJson.json.encodeToString(DbJson.versions, media),
         )
+        is Video -> base.copy(
+            type = "$TYPE_VIDEO:${kind.name}",
+            grandparentTitle = artist,
+            studio = album,
+            runtimeMs = runtime.inWholeMilliseconds,
+            versions = DbJson.json.encodeToString(DbJson.versions, media),
+        )
     }
 }
 
-fun MediaItemEntity.toModel(): MediaItem? = when (type) {
-    TYPE_SHOW -> toShow()
-    TYPE_SEASON -> toSeason()
-    TYPE_EPISODE -> toEpisode()
-    TYPE_MOVIE -> toMovie()
+fun MediaItemEntity.toModel(): MediaItem? = when {
+    type == TYPE_SHOW -> toShow()
+    type == TYPE_SEASON -> toSeason()
+    type == TYPE_EPISODE -> toEpisode()
+    type == TYPE_MOVIE -> toMovie()
+    type == TYPE_VIDEO || type.startsWith("$TYPE_VIDEO:") -> toVideo()
     else -> null
 }
 
@@ -92,3 +102,20 @@ private fun MediaItemEntity.toEpisode() = Episode(
 )
 
 private fun MediaItemEntity.toMovie() = Movie(ref, title, art, genreList, year, studio, (runtimeMs ?: 0L).milliseconds, versionList)
+
+private fun MediaItemEntity.toVideo(): Video {
+    val kindName = type.removePrefix("$TYPE_VIDEO:")
+    val videoKind = VideoKind.entries.firstOrNull { it.name == kindName } ?: VideoKind.OTHER
+    return Video(
+        ref = ref,
+        title = title,
+        artwork = art,
+        genres = genreList,
+        year = year,
+        artist = grandparentTitle,
+        album = studio,
+        kind = videoKind,
+        runtime = (runtimeMs ?: 0L).milliseconds,
+        media = versionList,
+    )
+}

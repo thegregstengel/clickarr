@@ -14,6 +14,7 @@ import net.clickarr.core.model.Movie
 import net.clickarr.core.model.OrderingMode
 import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
 import net.clickarr.provider.api.MediaProvider
 import net.clickarr.provider.api.Page
 import net.clickarr.provider.api.PageOf
@@ -54,17 +55,30 @@ class ChannelSuggester @Inject constructor(private val registry: ProviderRegistr
     private suspend fun scan(provider: MediaProvider, libraries: List<Library>): LibraryScan {
         val shows = LinkedHashMap<Library, List<Show>>()
         val movies = LinkedHashMap<Library, List<Movie>>()
+        val musicVideos = LinkedHashMap<Library, List<Video>>()
+        val homeVideos = LinkedHashMap<Library, List<Video>>()
         val collections = ArrayList<Pair<Library, Collection>>()
         for (lib in libraries) {
             when (lib.kind) {
                 LibraryKind.SHOWS -> shows[lib] = allPages { provider.shows(lib.ref, it) }.orEmpty()
                 LibraryKind.MOVIES -> movies[lib] = allPages { provider.movies(lib.ref, it) }.orEmpty()
+                LibraryKind.MUSIC_VIDEOS -> musicVideos[lib] = allPages { provider.videos(lib.ref, it) }.orEmpty()
+                LibraryKind.HOME_VIDEOS -> homeVideos[lib] = allPages { provider.videos(lib.ref, it) }.orEmpty()
                 LibraryKind.OTHER -> continue
             }
             (provider.collections(lib.ref) as? Outcome.Success)?.value?.forEach { collections += lib to it }
         }
         val playlists = (provider.playlists() as? Outcome.Success)?.value.orEmpty()
-        return LibraryScan(shows, movies, collections, playlists)
+        return LibraryScan(
+            shows = shows,
+            movies = movies,
+            collections = collections,
+            playlists = playlists,
+            musicVideoLibraries = musicVideos.filterValues { it.isNotEmpty() }.keys.toList(),
+            homeVideoLibraries = homeVideos.filterValues { it.isNotEmpty() }.keys.toList(),
+            musicVideos = musicVideos,
+            homeVideos = homeVideos,
+        )
     }
 
     private suspend fun <T> allPages(fetch: suspend (Page) -> Outcome<PageOf<T>>): List<T>? {

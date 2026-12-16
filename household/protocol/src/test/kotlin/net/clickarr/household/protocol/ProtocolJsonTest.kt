@@ -4,11 +4,17 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.datetime.Instant
+import net.clickarr.core.model.AppointmentOverride
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelGroup
 import net.clickarr.core.model.ChannelGroupId
+import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.ChannelId
+import net.clickarr.core.model.ChannelSchedule
+import net.clickarr.core.model.DaypartBlock
 import net.clickarr.core.model.DeviceId
+import net.clickarr.core.model.FillerConfig
+import net.clickarr.core.model.FillerMode
 import net.clickarr.core.model.Household
 import net.clickarr.core.model.HouseholdId
 import net.clickarr.core.model.HouseholdState
@@ -141,5 +147,38 @@ class ProtocolJsonTest {
             return
         }
         actual shouldBe resource.bufferedReader().readText().trim()
+    }
+
+    @Test
+    fun `broadcast badge, daypart schedule, overrides, and filler config round-trip cleanly`() {
+        val id = ChannelId("ch-80")
+        val ref = MediaRef(ProviderId("plex-1"), NativeItemId("801"))
+        val entry = LineupEntry(ref, 24.minutes, "Miami Vice", "S1E1")
+        val lineup = Lineups.create(LineupSnapshotId("l-base"), id, listOf(entry), now)
+        val primeLineup = Lineups.create(LineupSnapshotId("l-prime"), id, listOf(entry), now)
+        val ch = Channel(
+            id = id,
+            number = 80,
+            name = "80s Cable",
+            icon = ChannelIcon.Badge(code = "80s", label = "80s Cable", accentHex = 0xFFE94560),
+            source = ProgrammingSource.Explicit(listOf(ref)),
+            seed = 7L,
+            lineup = lineup.id,
+            anchor = now,
+            schedule = ChannelSchedule(
+                timeZoneId = "America/New_York",
+                blocks = listOf(
+                    DaypartBlock(id = "prime", label = "Prime", startMinute = 20 * 60, endMinute = 23 * 60, lineup = primeLineup.id),
+                ),
+                overrides = listOf(
+                    AppointmentOverride("fri", "Movie Night", now, now + 90.minutes, entry),
+                ),
+            ),
+            filler = FillerConfig(mode = FillerMode.TRAILERS, includeTrailers = true),
+        )
+        val cmd: Command = Command.CreateChannel(ch, lineup, extraLineups = listOf(primeLineup))
+        val encoded = ProtocolJson.encodeToString(Command.serializer(), cmd)
+        encoded shouldContain "\"type\":\"badge\""
+        ProtocolJson.decodeFromString(Command.serializer(), encoded) shouldBe cmd
     }
 }

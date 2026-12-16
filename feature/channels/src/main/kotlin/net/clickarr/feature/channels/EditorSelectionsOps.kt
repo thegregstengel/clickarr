@@ -24,6 +24,8 @@ internal object EditorSelectionsOps {
             icon = draft.icon,
             runs = draft.runs,
             source = draft.source,
+            schedule = draft.schedule,
+            filler = draft.filler,
         )
         return when (val u = repository.update(updated)) {
             is Outcome.Failure -> u

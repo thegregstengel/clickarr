@@ -1,6 +1,9 @@
 package net.clickarr.provider.jellyfin
 
 import kotlin.time.Duration
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.clickarr.core.common.ClickarrError
@@ -21,6 +24,8 @@ import net.clickarr.core.model.ProviderId
 import net.clickarr.core.model.ProviderKind
 import net.clickarr.core.model.ServerInfo
 import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
+import net.clickarr.core.model.VideoKind
 import net.clickarr.provider.api.ArtworkSize
 import net.clickarr.provider.api.CaptionRequest
 import net.clickarr.provider.api.ClientIdentity
@@ -94,12 +99,33 @@ class JellyfinProvider(
         map::movie,
     )
 
+    override suspend fun videos(library: MediaRef, page: Page): Outcome<PageOf<Video>> = jellyfinPage(
+        http,
+        url(
+            "/Users/$userId/Items",
+            "ParentId" to library.id.value,
+            "Recursive" to "true",
+            "IncludeItemTypes" to "MusicVideo,Video",
+            "SortBy" to "SortName",
+            "Fields" to PLAYABLE_FIELDS,
+            "StartIndex" to page.offset.toString(),
+            "Limit" to page.size.toString(),
+        ),
+        page,
+        map::video,
+    )
+
     override suspend fun episodes(show: MediaRef): Outcome<List<Episode>> =
         http.get(url("/Shows/${show.id.value}/Episodes", "userId" to userId, "fields" to PLAYABLE_FIELDS), JfItems.serializer())
             .map { r ->
                 r.items.filter { it.type == "Episode" }.map(map::episode)
                     .sortedWith(compareBy({ it.seasonIndex }, { it.episodeIndex }))
             }
+
+    override suspend fun trailers(item: MediaRef): Outcome<List<Video>> =
+        http.get(url("/Users/$userId/Items/${item.id.value}/LocalTrailers"), JsonElement.serializer()).map { element ->
+            decodeJfItemList(element).map { map.video(it, VideoKind.TRAILER).copy(kind = VideoKind.TRAILER) }
+        }
 
     /**
      * Jellyfin keeps collections outside libraries on 10.8+; try the library-scoped query first and fall back to
@@ -163,6 +189,9 @@ class JellyfinProvider(
                 LibraryKind.SHOWS -> allPages { shows(source.library, it) }.flatMap { all ->
                     collectAllConcurrent(all.filter { source.filter.matches(it) }.map { it.ref }) { episodes(it) }
                 }.flatMap { episodes -> applyExclusionCollections(episodes, source.filter.excludeCollections) }
+                LibraryKind.MUSIC_VIDEOS, LibraryKind.HOME_VIDEOS -> allPages { videos(source.library, it) }
+                    .map { all -> all.filter { source.filter.matches(it) } }
+                    .flatMap { filtered -> applyExclusionCollections(filtered, source.filter.excludeCollections) }
                 LibraryKind.OTHER -> Outcome.Success(emptyList())
             }
         }
@@ -253,12 +282,18 @@ class JellyfinProvider(
     }
 
     /** Jellyfin's images need no token; the tag in the path keeps caches honest. */
-    override fun artworkUrl(ref: ArtworkRef, size: ArtworkSize): String =
-        (base.trimEnd('/') + ref.path).toHttpUrl().newBuilder()
-            .addQueryParameter("fillWidth", size.width.toString())
-            .addQueryParameter("fillHeight", size.height.toString())
-            .addQueryParameter("quality", ARTWORK_QUALITY.toString())
-            .build().toString()
+    override fun artworkUrl(ref: ArtworkRef, size: ArtworkSize): String {
+        val builder = (base.trimEnd('/') + ref.path).toHttpUrl().newBuilder()
+        if (size == ArtworkSize.LOGO) {
+            builder.addQueryParameter("maxWidth", size.width.toString())
+        } else {
+            builder
+                .addQueryParameter("fillWidth", size.width.toString())
+                .addQueryParameter("fillHeight", size.height.toString())
+                .addQueryParameter("quality", ARTWORK_QUALITY.toString())
+        }
+        return builder.build().toString()
+    }
 
     override suspend fun reportProgress(item: MediaRef, position: Duration, state: PlaybackState): Outcome<Unit> {
         val body = buildJsonObject {
@@ -280,4 +315,10 @@ class JellyfinProvider(
         private const val SHOW_FIELDS = "Genres,Studios,Overview,ChildCount,RecursiveItemCount,ProductionYear"
         private const val PLAYABLE_FIELDS = "Genres,Studios,Overview,ProductionYear,PremiereDate,MediaSources"
     }
+}
+
+private fun decodeJfItemList(element: JsonElement): List<JfItem> = when (element) {
+    is JsonArray -> element.map { jellyfinJson.decodeFromJsonElement(JfItem.serializer(), it) }
+    is JsonObject -> jellyfinJson.decodeFromJsonElement(JfItems.serializer(), element).items
+    else -> emptyList()
 }

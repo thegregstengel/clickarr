@@ -7,6 +7,8 @@ import net.clickarr.core.model.MediaRef
 import net.clickarr.core.model.Movie
 import net.clickarr.core.model.NativeItemId
 import net.clickarr.core.model.ProviderId
+import net.clickarr.core.model.Video
+import net.clickarr.core.model.VideoKind
 import org.junit.jupiter.api.Test
 
 class MediaFilterMatchesTest {
@@ -42,5 +44,24 @@ class MediaFilterMatchesTest {
         eightiesSlice.matches(film(1988)) shouldBe false
         eightiesSlice.matches(film(1990)) shouldBe false
         MediaFilter(decades = setOf(1990), yearFrom = 1980, yearTo = 1999).matches(film(1986)) shouldBe false
+    }
+
+    @Test
+    fun `video items match genres, decades, years, and content ratings`() {
+        val clip = Video(
+            ref = MediaRef(ProviderId("p"), NativeItemId("v1")),
+            title = "Take On Me",
+            genres = listOf("Pop", "Synth-Pop"),
+            year = 1985,
+            artist = "a-ha",
+            kind = VideoKind.MUSIC_VIDEO,
+            runtime = 4.minutes,
+            contentRating = "TV-PG",
+        )
+        MediaFilter(genres = setOf("pop"), decades = setOf(1980), contentRatings = setOf("tv-pg")).matches(clip) shouldBe true
+        MediaFilter(yearFrom = 1980, yearTo = 1989).matches(clip) shouldBe true
+        MediaFilter(genres = setOf("Rock")).matches(clip) shouldBe false
+        MediaFilter(decades = setOf(1990)).matches(clip) shouldBe false
+        MediaFilter(contentRatings = setOf("TV-MA")).matches(clip) shouldBe false
     }
 }

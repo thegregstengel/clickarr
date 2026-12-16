@@ -41,10 +41,14 @@ import net.clickarr.data.ChannelRepository
 import net.clickarr.data.DevicePrefs
 import net.clickarr.provider.api.ArtworkSize
 import net.clickarr.data.ProviderRegistry
-import net.clickarr.core.model.Show
-import net.clickarr.core.model.Movie
-import net.clickarr.core.model.MediaRef
+import net.clickarr.core.model.ArtworkRef
 import net.clickarr.core.model.Episode
+import net.clickarr.core.model.MediaItem
+import net.clickarr.core.model.MediaRef
+import net.clickarr.core.model.Movie
+import net.clickarr.core.model.Season
+import net.clickarr.core.model.Show
+import net.clickarr.core.model.Video
 import kotlinx.coroutines.Job
 
 /**
@@ -94,7 +98,10 @@ class GuideViewModel @Inject constructor(
         val year: Int? = null,
         val contentRating: String? = null,
         val isEpisode: Boolean = false,
+        val artist: String? = null,
     )
+
+    fun artUrl(ref: ArtworkRef): String? = registry.get(ref.provider)?.artworkUrl(ref, ArtworkSize.LOGO)
 
     private val _preview = MutableStateFlow<Preview?>(null)
     val preview: StateFlow<Preview?> = _preview.asStateFlow()
@@ -117,30 +124,43 @@ class GuideViewModel @Inject constructor(
             delay(PREVIEW_DEBOUNCE_MS)
             val provider = registry.get(ref.provider) ?: return@launch
             val item = (provider.items(listOf(ref)) as? Outcome.Success)?.value?.firstOrNull() ?: return@launch
-            val summary = when (item) {
-                is Episode -> item.summary
-                is Movie -> item.summary
-                is Show -> item.summary
-                else -> null
-            }
-            val airDate = when (item) {
-                is Episode -> item.airDate
-                is Movie -> item.airDate
-                else -> null
-            }
-            val art = item.artwork.thumb ?: item.artwork.poster
-            val preview = Preview(
-                ref = ref,
-                summary = summary,
-                thumbUrl = art?.let { provider.artworkUrl(it, ArtworkSize.THUMB) },
-                airDate = airDate,
-                year = item.year,
-                contentRating = item.contentRating,
-                isEpisode = item is Episode,
-            )
+            val preview = buildPreview(ref, item, provider)
             previews[ref] = preview
             _preview.value = preview
         }
+    }
+
+    private fun buildPreview(
+        ref: MediaRef,
+        item: MediaItem,
+        provider: net.clickarr.provider.api.MediaProvider,
+    ): Preview {
+        val summary = when (item) {
+            is Episode -> item.summary
+            is Movie -> item.summary
+            is Show -> item.summary
+            is Video -> item.summary ?: listOfNotNull(item.artist, item.album)
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString(" · ")
+            is Season -> null
+        }
+        val airDate = when (item) {
+            is Episode -> item.airDate
+            is Movie -> item.airDate
+            is Video -> item.airDate
+            is Show, is Season -> null
+        }
+        val art = item.artwork.thumb ?: item.artwork.poster
+        return Preview(
+            ref = ref,
+            summary = summary,
+            thumbUrl = art?.let { provider.artworkUrl(it, ArtworkSize.THUMB) },
+            airDate = airDate,
+            year = item.year,
+            contentRating = item.contentRating,
+            isEpisode = item is Episode,
+            artist = (item as? Video)?.artist,
+        )
     }
 
     private val lineups = HashMap<LineupSnapshotId, LineupSnapshot>()
@@ -181,11 +201,13 @@ class GuideViewModel @Inject constructor(
         val activeIds = visible.map { it.lineup }.toSet()
         lineups.keys.retainAll(activeIds)
         val resolved = visible.map { ch ->
-            ch to (lineups[ch.lineup] ?: repository.lineup(ch.lineup)?.also { lineups[ch.lineup] = it })
+            val base = lineups[ch.lineup] ?: repository.lineup(ch.lineup)?.also { lineups[ch.lineup] = it }
+            val extras = repository.extraLineups(ch)
+            Triple(ch, base, extras)
         }
         val rows = withContext(Dispatchers.Default) {
-            resolved.map { (ch, lineup) ->
-                Row(ch, lineup?.let { strategy.airingsBetween(ch, it, from, to) } ?: emptyList())
+            resolved.map { (ch, lineup, extras) ->
+                Row(ch, lineup?.let { strategy.airingsBetween(ch, it, from, to, extras) } ?: emptyList())
             }
         }
         val currentId = prefs.lastChannelId.first()

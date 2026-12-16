@@ -114,7 +114,13 @@ private fun RowScope.PreviewCopy(airing: Airing?, channel: Channel?, preview: Gu
     if (airing == null) return
     val slot = "${AppTime.timeOfDay(airing.start)} – ${AppTime.timeOfDay(airing.end)}"
     val channelLabel = channel?.let { "${it.number}  ${it.name}" }
-    val meta = listOfNotNull(channelLabel, slot, previewReleaseLabel(preview), preview?.contentRating).joinToString("  ·  ")
+    val meta = listOfNotNull(
+        channelLabel,
+        preview?.artist?.takeIf { it.isNotBlank() && it != airing.entry.title },
+        slot,
+        previewReleaseLabel(preview),
+        preview?.contentRating,
+    ).joinToString("  ·  ")
     Column(Modifier.weight(1f).height(WELL_HEIGHT), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(airing.entry.title, style = ClickarrTextStyles.ScreenTitle, maxLines = TITLE_LINES, overflow = TextOverflow.Ellipsis)
         Text(

@@ -272,6 +272,15 @@ interface SyncStateDao {
     @Query("SELECT value FROM sync_state WHERE `key` = :key")
     suspend fun get(key: String): String?
 
+    @Query("SELECT * FROM sync_state WHERE `key` LIKE :prefix || '%'")
+    suspend fun byPrefix(prefix: String): List<SyncStateEntity>
+
+    @Query("SELECT * FROM sync_state WHERE `key` LIKE :prefix || '%'")
+    fun observeByPrefix(prefix: String): Flow<List<SyncStateEntity>>
+
     @Upsert
     suspend fun put(entry: SyncStateEntity)
+
+    @Query("DELETE FROM sync_state WHERE `key` = :key")
+    suspend fun delete(key: String)
 }

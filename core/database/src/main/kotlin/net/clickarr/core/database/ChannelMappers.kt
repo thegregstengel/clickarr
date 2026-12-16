@@ -2,10 +2,14 @@ package net.clickarr.core.database
 
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.datetime.Instant
+import kotlinx.serialization.Serializable
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelIcon
 import net.clickarr.core.model.ChannelId
+import net.clickarr.core.model.ChannelSchedule
 import net.clickarr.core.model.EpisodeRuns
+import net.clickarr.core.model.FillerConfig
+import net.clickarr.core.model.Holiday
 import net.clickarr.core.model.LineupEntry
 import net.clickarr.core.model.LineupSnapshot
 import net.clickarr.core.model.LineupSnapshotId
@@ -14,7 +18,6 @@ import net.clickarr.core.model.NativeItemId
 import net.clickarr.core.model.OrderingMode
 import net.clickarr.core.model.ProgrammingSource
 import net.clickarr.core.model.ProviderId
-import net.clickarr.core.model.Holiday
 
 fun Channel.toEntity(updatedAt: Instant) = ChannelEntity(
     id = id.value,
@@ -73,3 +76,44 @@ fun toLineup(snapshot: LineupSnapshotEntity, entries: List<LineupEntryEntity>) =
     },
     contentHash = snapshot.contentHash,
 )
+
+const val CHANNEL_EXTRAS_PREFIX = "ch_extras:"
+
+/**
+ * Broadcast schedule and filler config persisted alongside [ChannelEntity] in `sync_state`
+ * under `"ch_extras:<channelId>"` so Room schema v7 remains unchanged.
+ */
+@Serializable
+data class ChannelExtras(
+    val schedule: ChannelSchedule? = null,
+    val filler: FillerConfig? = null,
+) {
+    val isEmpty: Boolean get() = schedule == null && filler == null
+}
+
+fun channelExtrasKey(channelId: String): String = "$CHANNEL_EXTRAS_PREFIX$channelId"
+
+fun Channel.toExtras(): ChannelExtras? = ChannelExtras(schedule, filler).takeUnless { it.isEmpty }
+
+fun encodeChannelExtras(extras: ChannelExtras): String =
+    DbJson.json.encodeToString(ChannelExtras.serializer(), extras)
+
+fun decodeChannelExtras(raw: String): ChannelExtras? =
+    runCatching { DbJson.json.decodeFromString(ChannelExtras.serializer(), raw) }.getOrNull()
+
+fun Channel.withExtras(extras: ChannelExtras?): Channel =
+    if (extras == null) this else copy(schedule = extras.schedule, filler = extras.filler)
+
+fun parseChannelExtras(rows: List<SyncStateEntity>): Map<String, ChannelExtras> {
+    if (rows.isEmpty()) return emptyMap()
+    val out = HashMap<String, ChannelExtras>(rows.size)
+    for (row in rows) {
+        if (row.key.startsWith(CHANNEL_EXTRAS_PREFIX)) {
+            val extras = decodeChannelExtras(row.value)
+            if (extras != null && !extras.isEmpty) {
+                out[row.key.removePrefix(CHANNEL_EXTRAS_PREFIX)] = extras
+            }
+        }
+    }
+    return out
+}

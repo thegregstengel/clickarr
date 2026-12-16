@@ -1,12 +1,16 @@
 package net.clickarr.household.protocol
 
-import net.clickarr.core.model.LineupSnapshot
 import net.clickarr.core.model.Channel
 import net.clickarr.core.model.ChannelGroup
+import net.clickarr.core.model.ChannelIcon
+import net.clickarr.core.model.ChannelSchedule
+import net.clickarr.core.model.LineupSnapshot
 import net.clickarr.core.model.clashesWith
+import net.clickarr.core.model.referencedLineups
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Duration.Companion.hours
 import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
 import net.clickarr.core.common.ClickarrError
 import net.clickarr.core.common.Outcome
 import net.clickarr.core.model.HouseholdState
@@ -44,11 +48,14 @@ class HouseholdReducer {
             val due = pending != null && at != null && at <= now
             if (due) ch.copy(lineup = pending!!, anchor = at!!, pendingLineup = null, pendingAt = null) else ch
         }
-        val referenced = channels.flatMap { listOfNotNull(it.lineup, it.pendingLineup) }.toSet()
+        val referenced = channels.flatMap { it.referencedLineups() }.toSet()
         return state.copy(channels = channels, lineups = state.lineups.filter { it.id in referenced })
     }
 
     private fun createChannel(state: HouseholdState, c: Command.CreateChannel): Outcome<HouseholdState> {
+        val added = listOf(c.lineup) + c.extraLineups.orEmpty()
+        val addedById = added.associateBy { it.id }
+        val extraProblem = extraLineupsProblem(c.channel, addedById)
         val problem = firstProblem(
             "Channel ${c.channel.id.value} already exists" to state.channels.any { it.id == c.channel.id },
             "Channel number ${c.channel.number} is taken" to state.channels.any { c.channel.clashesWith(it) },
@@ -56,21 +63,23 @@ class HouseholdReducer {
             "Lineup is empty" to c.lineup.entries.isEmpty(),
             "Lineup belongs to another channel" to (c.lineup.channelId != c.channel.id),
             "A new channel cannot have a pending lineup" to (c.channel.pendingLineup != null),
-        ) ?: firstProblem(shape(c.channel, c.lineup))
-        return problem?.let(::invalid)
-            ?: Outcome.Success(state.copy(channels = state.channels + c.channel, lineups = state.lineups + c.lineup))
+        ) ?: firstProblem(shape(c.channel, c.lineup)) ?: extraProblem
+        if (problem != null) return invalid(problem)
+        val mergedLineups = mergeLineups(state.lineups, added)
+        return Outcome.Success(state.copy(channels = state.channels + c.channel, lineups = mergedLineups))
     }
 
     private fun updateChannel(state: HouseholdState, c: Command.UpdateChannel): Outcome<HouseholdState> {
         val existing = state.channels.firstOrNull { it.id == c.channel.id } ?: return notFound(c.channel.id.value)
-        val lineups = if (c.lineup != null) state.lineups.filter { it.id != c.lineup.id } + c.lineup else state.lineups
-        val known = lineups.map { it.id }.toSet()
+        val supplied = listOfNotNull(c.lineup) + c.extraLineups.orEmpty()
+        val lineups = mergeLineups(state.lineups, supplied)
+        val byId = lineups.associateBy { it.id }
         val problem = firstProblem(
             "Channel number ${c.channel.number} is taken" to state.channels.any { c.channel.clashesWith(it) },
             "Lineup is empty" to (c.lineup != null && c.lineup.entries.isEmpty()),
-            "Unknown lineup ${c.channel.lineup.value}" to (c.channel.lineup !in known),
-            "Unknown pending lineup" to (c.channel.pendingLineup != null && c.channel.pendingLineup !in known),
-        ) ?: firstProblem(shape(c.channel, c.lineup))
+            "Unknown lineup ${c.channel.lineup.value}" to (c.channel.lineup !in byId),
+            "Unknown pending lineup" to (c.channel.pendingLineup != null && c.channel.pendingLineup !in byId),
+        ) ?: firstProblem(shape(c.channel, c.lineup)) ?: extraLineupsProblem(c.channel, byId)
         if (problem != null) return invalid(problem)
         val channels = state.channels.map { if (it.id == existing.id) c.channel else it }
         return Outcome.Success(state.copy(channels = channels, lineups = lineups))
@@ -93,7 +102,7 @@ class HouseholdReducer {
                 "Lineup is empty" to (lineup != null && lineup.entries.isEmpty()),
                 "Unknown pending lineup" to (ch.pendingLineup != null && pending == null),
                 "Pending lineup is empty" to (pending != null && pending.entries.isEmpty()),
-            ) ?: firstProblem(shape(ch, lineup)) ?: firstProblem(shape(ch, pending))
+            ) ?: firstProblem(shape(ch, lineup)) ?: firstProblem(shape(ch, pending)) ?: extraLineupsProblem(ch, byId)
             if (problem != null) return ClickarrError.Invalid(problem)
         }
         return groupProblem(state.groups)?.let { ClickarrError.Invalid(it) }
@@ -109,6 +118,8 @@ class HouseholdReducer {
         "Slot rounding is out of range" to (ch.slotRounding?.let { it !in MIN_ROUNDING..MAX_ROUNDING } ?: false),
         "Lineup has too many entries" to ((lineup?.entries?.size ?: 0) > MAX_ENTRIES),
         "Lineup belongs to another channel" to (lineup != null && lineup.channelId != ch.id),
+        "Invalid channel badge" to badgeInvalid(ch.icon),
+        "Invalid channel schedule" to scheduleInvalid(ch.schedule),
     )
 
     /** The message of the first failed check, or null when all pass. */
@@ -179,6 +190,10 @@ class HouseholdReducer {
 private const val MAX_NUMBER = 9_999
 private const val MAX_NAME = 80
 private const val MAX_ENTRIES = 5_000
+private const val MAX_BADGE_CODE = 8
+private const val MAX_BADGE_LABEL = 40
+private const val MAX_BLOCKS = 48
+private const val MAX_OVERRIDES = 200
 private val MIN_ROUNDING = 1.seconds
 private val MAX_ROUNDING = 6.hours
 
@@ -198,4 +213,37 @@ private fun groupProblem(groups: List<ChannelGroup>, seen: MutableSet<String> = 
         if (problem != null) return problem
     }
     return null
+}
+
+private fun extraLineupsProblem(
+    ch: Channel,
+    byId: Map<net.clickarr.core.model.LineupSnapshotId, LineupSnapshot>,
+): String? {
+    val extras = ch.referencedLineups() - setOfNotNull(ch.lineup, ch.pendingLineup)
+    return extras.firstNotNullOfOrNull { id ->
+        val snap = byId[id]
+        when {
+            snap == null -> "Unknown lineup ${id.value}"
+            snap.entries.isEmpty() -> "Lineup is empty"
+            snap.entries.size > MAX_ENTRIES -> "Lineup has too many entries"
+            snap.channelId != ch.id -> "Lineup belongs to another channel"
+            else -> null
+        }
+    }
+}
+
+private fun mergeLineups(existing: List<LineupSnapshot>, updates: List<LineupSnapshot>): List<LineupSnapshot> {
+    if (updates.isEmpty()) return existing
+    val replaced = updates.map { it.id }.toSet()
+    return existing.filter { it.id !in replaced } + updates
+}
+
+private fun badgeInvalid(icon: ChannelIcon?): Boolean =
+    icon is ChannelIcon.Badge &&
+        (icon.code.isBlank() || icon.code.length > MAX_BADGE_CODE || icon.label.length > MAX_BADGE_LABEL)
+
+private fun scheduleInvalid(schedule: ChannelSchedule?): Boolean {
+    if (schedule == null) return false
+    val validTz = runCatching { TimeZone.of(schedule.timeZoneId) }.isSuccess
+    return !validTz || schedule.blocks.size > MAX_BLOCKS || schedule.overrides.size > MAX_OVERRIDES
 }

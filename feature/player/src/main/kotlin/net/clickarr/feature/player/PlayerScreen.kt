@@ -59,14 +59,14 @@ fun PlayerScreen(
     val captionsOn by viewModel.captionsActive.collectAsState()
     val globalCaptions by viewModel.captions.collectAsState()
     val notice by viewModel.notice.collectAsState()
-    val promoState by viewModel.promo.collectAsState()
+    val activeFiller by viewModel.activeFiller.collectAsState()
     val sleepState by viewModel.sleep.state.collectAsState()
     val miniGuide by viewModel.miniGuide.collectAsState()
     val streamPanel by viewModel.streams.open.collectAsState()
     val previousChannel by viewModel.previousChannel.collectAsState()
     val allChannels by viewModel.channels.collectAsState()
     PlayerSessionEffects(viewModel, manageLifecycle)
-    val videoShowing = tune.status == TuneStatus.Playing || tune.status == TuneStatus.Paused
+    val videoShowing = tune.status == TuneStatus.Playing || tune.status == TuneStatus.Paused || activeFiller != null
     val backdrop = if (showSurface || !videoShowing) Color.Black else Color.Transparent
     // Back arrives as a key on Fire OS but through the back dispatcher on newer Android (predictive back),
     // so it is handled here rather than in the key map: close the stream panel, mini-guide, then overlay, then leave.
@@ -139,7 +139,8 @@ fun PlayerScreen(
             },
         ),
     ) {
-        GapLayer(tune, promoState, tickNow, overlayVisible)
+        GapLayer(viewModel, tune, activeFiller, tickNow, overlayVisible)
+        BroadcastChromeLayer(viewModel, tune, activeFiller, overlayVisible, miniGuide != null, streamPanel)
         PlayerOverlayLayer(
             visible = overlayVisible && tune.channel != null,
             tune = tune,
@@ -155,6 +156,7 @@ fun PlayerScreen(
                     onResumeFocused = { resumeFocused = it },
                     onJumpFocused = { jumpFocused = it },
                 ),
+                artUrl = viewModel::artUrl,
             ),
         )
         PlayerAuxiliaryLayers(
@@ -220,6 +222,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PlayerAuxiliaryLayers(
             now = tickNow,
             isCurrentChannel = it.channel.id == tune.channel?.id,
             modifier = Modifier.align(Alignment.BottomCenter),
+            artUrl = viewModel::artUrl,
         )
     }
 }
@@ -334,19 +337,58 @@ private fun PlayerOverlayLayer(
             digits = digits,
             captionsOn = captionsOn,
             sleepInMinutes = sleepInMinutes,
-            streamGear = controls.gear,
-            transport = controls.transport,
+            controls = controls,
         )
     }
 }
 
-/** Between programs and when nothing can play: the "Coming up next" promo, or the countdown and reason card. */
+/** Corner station bug watermark and MTV-style lower-third chyron over live video. */
 @Composable
-private fun GapLayer(tune: TuneState, promo: PromoDirector.Promo?, now: kotlinx.datetime.Instant, overlayVisible: Boolean) {
+private fun BroadcastChromeLayer(
+    viewModel: PlayerViewModel,
+    tune: TuneState,
+    activeFiller: PromoDirector.ActiveFiller?,
+    overlayVisible: Boolean,
+    miniGuideOpen: Boolean,
+    streamPanel: Boolean,
+) {
+    val watermarkMode by viewModel.watermarkMode.collectAsState()
+    val mtvChyrons by viewModel.mtvChyrons.collectAsState()
+    val suppressed = overlayVisible || miniGuideOpen || streamPanel ||
+        tune.status is TuneStatus.Unavailable ||
+        (tune.status is TuneStatus.Filler && activeFiller == null)
+    StationWatermark(
+        channel = tune.channel,
+        airing = tune.airing,
+        mode = watermarkMode,
+        suppressed = suppressed,
+        artUrl = viewModel::artUrl,
+    )
+    BroadcastChyron(
+        channel = tune.channel,
+        airing = tune.airing,
+        nowProvider = viewModel::now,
+        enabled = mtvChyrons && tune.status == TuneStatus.Playing,
+        suppressed = suppressed,
+    )
+}
+
+/** Between programs and when nothing can play: trailer/bumper HUD, kinetic promo card, or plain countdown. */
+@Composable
+private fun GapLayer(
+    viewModel: PlayerViewModel,
+    tune: TuneState,
+    activeFiller: PromoDirector.ActiveFiller?,
+    now: kotlinx.datetime.Instant,
+    overlayVisible: Boolean,
+) {
+    val currentPromo = viewModel.promo.collectAsState().value
     val status = tune.status
     when {
-        status is TuneStatus.Filler && promo != null ->
-            PromoCard(promo, tune.channel.takeIf { !overlayVisible }, now, showText = !overlayVisible)
+        status is TuneStatus.Filler && activeFiller != null ->
+            FillerVideoHud(activeFiller, now, showHud = !overlayVisible)
+        status is TuneStatus.Filler && currentPromo != null ->
+            PromoCard(currentPromo, tune.channel.takeIf { !overlayVisible }, now, showText = !overlayVisible, artUrl = viewModel::artUrl)
         status is TuneStatus.Filler || status is TuneStatus.Unavailable || tune.channel == null ->
             FillerCard(
                 tune,

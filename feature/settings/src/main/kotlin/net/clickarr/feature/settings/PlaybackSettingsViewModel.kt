@@ -52,6 +52,21 @@ class PlaybackSettingsViewModel @Inject constructor(
 
     fun setBetweenPrograms(mode: String) = viewModelScope.launch { prefs.setBetweenPrograms(mode) }
 
+    val watermarkMode: StateFlow<String> =
+        prefs.watermarkMode.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), DevicePrefs.WATERMARK_FADE)
+
+    fun setWatermarkMode(mode: String) = viewModelScope.launch { prefs.setWatermarkMode(mode) }
+
+    val mtvChyrons: StateFlow<Boolean> =
+        prefs.mtvChyrons.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), true)
+
+    fun setMtvChyrons(on: Boolean) = viewModelScope.launch { prefs.setMtvChyrons(on) }
+
+    val fillerTrailers: StateFlow<Boolean> =
+        prefs.fillerTrailers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), false)
+
+    fun setFillerTrailers(on: Boolean) = viewModelScope.launch { prefs.setFillerTrailers(on) }
+
     /** When playback stops, or null; a time already past counts as no timer. */
     val sleepAt: StateFlow<Instant?> = sleep.sleepAt
         .map { ms -> ms?.let(Instant::fromEpochMilliseconds)?.takeIf { it > clock.now() } }

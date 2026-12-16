@@ -18,7 +18,7 @@ import net.clickarr.core.common.Clock
 import net.clickarr.core.common.OffsetClock
 import net.clickarr.data.HouseholdClockOffset
 import net.clickarr.core.database.ClickarrDatabase
-import net.clickarr.core.scheduling.CyclicLineupStrategy
+import net.clickarr.core.scheduling.BroadcastScheduleStrategy
 import net.clickarr.core.scheduling.ScheduleStrategy
 import net.clickarr.core.secrets.SecretStore
 import net.clickarr.data.DevicePrefs
@@ -69,7 +69,7 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun strategy(): ScheduleStrategy = CyclicLineupStrategy()
+    fun strategy(): ScheduleStrategy = BroadcastScheduleStrategy()
 
     /** What this device can decode and show, probed once at startup (proposal 10.5). */
     @Provides

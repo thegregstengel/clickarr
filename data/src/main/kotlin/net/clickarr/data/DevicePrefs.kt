@@ -23,6 +23,7 @@ internal val Context.deviceStore: DataStore<Preferences> by preferencesDataStore
  * Device-local state that is never synchronized (proposal 16.1): identity, last channel, UI knobs.
  * Preferences DataStore rather than Proto for now; the key set is tiny.
  */
+@Suppress("TooManyFunctions")
 class DevicePrefs(context: Context) {
     private val store = context.applicationContext.deviceStore
 
@@ -158,6 +159,27 @@ class DevicePrefs(context: Context) {
         store.edit { it[THEME] = name }
     }
 
+    /** Settings, Playback, Channel bug: off, fade (default), or always. */
+    val watermarkMode: Flow<String> = store.data.map { it[WATERMARK_MODE] ?: WATERMARK_FADE }
+
+    suspend fun setWatermarkMode(mode: String) {
+        store.edit { it[WATERMARK_MODE] = mode }
+    }
+
+    /** Settings, Playback, Music video chyrons: lower-third title card on music videos. */
+    val mtvChyrons: Flow<Boolean> = store.data.map { it[MTV_CHYRONS] ?: true }
+
+    suspend fun setMtvChyrons(on: Boolean) {
+        store.edit { it[MTV_CHYRONS] = on }
+    }
+
+    /** Settings, Playback, Filler trailers: play server trailers during padded gaps when available. */
+    val fillerTrailers: Flow<Boolean> = store.data.map { it[FILLER_TRAILERS] ?: true }
+
+    suspend fun setFillerTrailers(on: Boolean) {
+        store.edit { it[FILLER_TRAILERS] = on }
+    }
+
     companion object {
         private val DEVICE_ID = stringPreferencesKey("device_id")
         private val DEVICE_NAME = stringPreferencesKey("device_name")
@@ -182,6 +204,12 @@ class DevicePrefs(context: Context) {
         private val CAPTIONS = booleanPreferencesKey("captions")
         private val FRAME_RATE_MATCH = stringPreferencesKey("frame_rate_match")
         private val BETWEEN = stringPreferencesKey("between_programs")
+        private val WATERMARK_MODE = stringPreferencesKey("watermark_mode")
+        private val MTV_CHYRONS = booleanPreferencesKey("mtv_chyrons")
+        private val FILLER_TRAILERS = booleanPreferencesKey("filler_trailers")
+        const val WATERMARK_OFF = "off"
+        const val WATERMARK_FADE = "fade"
+        const val WATERMARK_ALWAYS = "always"
         const val FRAME_RATE_OFF = "off"
         const val FRAME_RATE_SEAMLESS = "seamless"
         const val FRAME_RATE_ALWAYS = "always"
