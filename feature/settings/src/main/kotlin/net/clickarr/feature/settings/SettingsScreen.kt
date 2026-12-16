@@ -1,6 +1,7 @@
 package net.clickarr.feature.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,8 +11,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import net.clickarr.core.common.AppTime
 import androidx.compose.foundation.layout.width
@@ -238,7 +242,8 @@ private fun GeneralPane(vm: SettingsViewModel, park: FocusPark) {
     Text(g.deviceName.ifBlank { "Clickarr TV" }, style = ClickarrTextStyles.RowTitle)
     Caption("Device id ${g.deviceId.take(8)}. The name is what other TVs in a household will see.")
     Label("Appearance")
-    PickerRow("Theme", ClickarrPalettes.all.map { PickerOption(it.name, it.label) }, g.theme) { vm.setTheme(it) }
+    Cable80sSwitchRow(enabled = g.cable80sMode) { vm.setCable80sMode(!g.cable80sMode) }
+    PickerRow("Theme", ClickarrPalettes.baseThemes.map { PickerOption(it.name, it.label) }, g.theme) { vm.setTheme(it) }
     PickerRow("Size", SIZES, g.uiScale, caption = "How large everything is drawn. Small fits the most on screen.") { vm.setUiScale(it) }
     PickerRow("Overlay stays for", OVERLAY_SECONDS.map { PickerOption(it * MS_PER_S, "$it seconds") }, g.overlayTimeoutMs) {
         vm.setOverlayTimeout(it)
@@ -268,6 +273,55 @@ private val CLOCKS = listOf(
 
 private fun zoneOptions(): List<PickerOption<String?>> =
     listOf(PickerOption<String?>(null, "Device", AppTime.zone.id)) + ZONES.map { (label, id) -> PickerOption<String?>(id, label, id) }
+
+@Composable
+private fun Cable80sSwitchRow(enabled: Boolean, onToggle: () -> Unit) {
+    ListItem(
+        selected = enabled,
+        onClick = onToggle,
+        headlineContent = { Text("80s Cable mode", style = ClickarrTextStyles.RowTitle) },
+        supportingContent = {
+            Text(
+                "Classic Prevue Guide sapphire blue & amber-gold look. Turn off to return to your theme.",
+                style = ClickarrTextStyles.Caption,
+                color = ClickarrColors.TextSecondary,
+            )
+        },
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    if (enabled) "ON" else "OFF",
+                    style = ClickarrTextStyles.LabelAllCaps,
+                    color = if (enabled) ClickarrColors.AccentPrimary else ClickarrColors.TextMuted,
+                )
+                Box(
+                    modifier = Modifier
+                        .width(48.dp)
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(if (enabled) ClickarrColors.AccentPrimary else ClickarrColors.BgCell)
+                        .border(
+                            1.dp,
+                            if (enabled) ClickarrColors.AccentPrimary else ClickarrColors.TextMuted,
+                            RoundedCornerShape(13.dp),
+                        )
+                        .padding(3.dp),
+                    contentAlignment = if (enabled) Alignment.CenterEnd else Alignment.CenterStart,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(if (enabled) ClickarrColors.OnAccent else ClickarrColors.TextSecondary),
+                    )
+                }
+            }
+        },
+    )
+}
 
 @Composable
 private fun AboutPane(appVersion: String, appVersionCode: Int, vm: SettingsViewModel, actions: SettingsActions) {

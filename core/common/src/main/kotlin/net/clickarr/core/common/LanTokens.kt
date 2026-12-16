@@ -1,0 +1,103 @@
+package net.clickarr.core.common
+
+import java.security.SecureRandom
+import java.util.Random
+
+/**
+ * Generates short, easy-to-spell random words for temporary local-network URLs
+ * (Settings > Diagnostics and Channel Studio), paired with a random ephemeral port.
+ */
+object LanTokens {
+    private val WORDS: List<String> = listOf(
+        "acorn", "agate", "alder", "amber", "anchor", "anise", "anvil", "apple",
+        "apron", "arbor", "arcade", "arrow", "aspen", "aster", "atlas", "atoll",
+        "audio", "aurora", "autumn", "badge", "bagel", "baker", "bamboo", "banjo",
+        "barge", "barley", "basil", "basin", "beacon", "beaver", "beech", "berry",
+        "bison", "blaze", "bloom", "bluff", "bongo", "bonus", "boxer", "branch",
+        "brass", "breeze", "brick", "bridge", "brook", "brush", "cabin", "cable",
+        "cacao", "cactus", "camel", "cameo", "canal", "candle", "cannon", "canoe",
+        "canvas", "canyon", "caper", "carbon", "cargo", "carpet", "carrot", "castle",
+        "cedar", "cello", "chalk", "charm", "cherry", "chess", "chime", "cider",
+        "cinema", "citrus", "clam", "cliff", "clock", "cloud", "clover", "cobalt",
+        "cobra", "cocoa", "comet", "comic", "compass", "condor", "copper", "coral",
+        "cornet", "cosmos", "cotton", "cougar", "crane", "crate", "crater", "creek",
+        "crest", "cricket", "crown", "cruise", "crystal", "curtain", "cyclone", "cypress",
+        "daisy", "delta", "denim", "desert", "diesel", "diner", "disco", "dolphin",
+        "domino", "donut", "dragon", "drift", "drum", "dune", "eagle", "earth",
+        "easel", "ebony", "echo", "ember", "emerald", "encore", "engine", "epoch",
+        "fable", "falcon", "fender", "fern", "ferry", "fiddle", "field", "fig",
+        "finch", "fjord", "flame", "flint", "flora", "flute", "focus", "forest",
+        "forge", "fossil", "fountain", "fox", "frame", "frost", "fusion", "galaxy",
+        "garden", "garnet", "gazelle", "gecko", "geyser", "ginger", "glacier", "glade",
+        "glass", "gleam", "glider", "globe", "granite", "grape", "gravel", "grove",
+        "guitar", "harbor", "harp", "harvest", "hawk", "hazel", "hearth", "helium",
+        "heron", "hickory", "honey", "horizon", "husky", "hydra", "ibis", "icicle",
+        "iguana", "indigo", "inlet", "iris", "iron", "island", "ivory", "jacket",
+        "jade", "jaguar", "jasper", "jazz", "jester", "jigsaw", "joker", "juniper",
+        "kayak", "kelp", "kestrel", "kettle", "khakis", "kiosk", "kiwi", "koala",
+        "lagoon", "lancer", "lantern", "larch", "laser", "latte", "laurel", "lava",
+        "lemon", "lemur", "leopard", "lilac", "linden", "linen", "lizard", "llama",
+        "locket", "locust", "lotus", "lumber", "lunar", "lynx", "lyric", "magnet",
+        "magpie", "mambo", "mango", "mantis", "maple", "marble", "marina", "market",
+        "marmot", "maroon", "marsh", "marten", "meadow", "melon", "mercury", "mesa",
+        "meteor", "metro", "mica", "miller", "mimosa", "mint", "mirror", "mocha",
+        "monarch", "monkey", "moose", "mosaic", "muffin", "mullet", "mural", "music",
+        "mustang", "myrtle", "narwhal", "nebula", "nectar", "neon", "nettle", "nickel",
+        "nimbus", "nitro", "noodle", "north", "nova", "nutmeg", "oasis", "oboe",
+        "ocean", "ocelot", "ochre", "octave", "olive", "omega", "onyx", "opal",
+        "opera", "orange", "orbit", "orchid", "oriole", "osprey", "otter", "owl",
+        "oyster", "paddle", "palace", "palm", "panda", "panther", "papaya", "paper",
+        "parade", "parcel", "parrot", "pastel", "patio", "peach", "peacock", "peanut",
+        "pearl", "pebble", "pecan", "pelican", "pencil", "penguin", "peony", "pepper",
+        "perch", "petal", "pewter", "phoenix", "piano", "picnic", "pigeon", "pillar",
+        "pilot", "pine", "pinto", "pirate", "pixel", "pizza", "planet", "plaza",
+        "plover", "plum", "plume", "pluto", "pocket", "polar", "pollen", "poncho",
+        "poplar", "poppy", "porch", "portal", "poster", "potter", "prairie", "pretzel",
+        "prism", "puffin", "pulse", "puma", "pumpkin", "puppet", "purple", "puzzle",
+        "pylon", "python", "quail", "quartz", "quasar", "quest", "quill", "quilt",
+        "quince", "quiver", "rabbit", "radar", "radio", "radish", "rafter", "raisin",
+        "ramble", "ranch", "ranger", "raptor", "raven", "record", "redwood", "reef",
+        "relay", "remix", "retro", "rhythm", "ribbon", "ridge", "ripple", "river",
+        "robin", "robot", "rocket", "rodeo", "roller", "rooster", "rose", "router",
+        "rover", "ruby", "rudder", "rumba", "runner", "russet", "sable", "saddle",
+        "safari", "saffron", "sage", "sailor", "salmon", "salsa", "samba", "sandal",
+        "saturn", "saucer", "savanna", "scarab", "scarf", "schooner", "scooter", "scout",
+        "screen", "scroll", "seal", "seeker", "sequin", "sequoia", "serval", "shadow",
+        "shale", "shark", "shell", "sherpa", "shield", "shimmer", "shrimp", "shuttle",
+        "sierra", "signal", "silver", "siren", "skate", "skiff", "skyline", "slate",
+        "sleigh", "sloth", "smoke", "snow", "solar", "sonar", "sonnet", "sorbet",
+        "sorrel", "sound", "spade", "spark", "sparrow", "spartan", "specter", "sphere",
+        "sphinx", "spice", "spider", "spindle", "spiral", "spirit", "spruce", "squid",
+        "squire", "stable", "stage", "stallion", "star", "static", "statue", "steam",
+        "steel", "stereo", "stork", "storm", "strand", "stream", "stride", "studio",
+        "summit", "sunbeam", "sundae", "sundial", "sunset", "surf", "swallow", "swan",
+        "swift", "sycamore", "symbol", "synth", "table", "taco", "taiga", "talon",
+        "tango", "tapir", "target", "tarpon", "tartan", "tassel", "tavern", "teacup",
+        "teak", "teal", "teapot", "techno", "tempo", "tennis", "terrier", "thistle",
+        "thrush", "thunder", "thyme", "ticket", "tidal", "tiger", "timber", "tinsel",
+        "titan", "toast", "toffee", "token", "tomato", "tonic", "topaz", "torch",
+        "toucan", "tower", "track", "tractor", "trail", "train", "trapeze", "treble",
+        "trefoil", "trellis", "trench", "trident", "trilogy", "trio", "tripod", "triton",
+        "trolley", "trophy", "tropic", "trout", "trowel", "trumpet", "tulip", "tundra",
+        "tuner", "tunnel", "turban", "turbine", "turbo", "turkey", "turnip", "turret",
+        "turtle", "tuxedo", "twilight", "typhoon", "ukulele", "umber", "unicorn", "unison",
+        "upland", "urchin", "utopia", "valley", "valor", "valve", "vanilla", "vapor",
+        "vector", "velvet", "veneer", "venture", "veranda", "verbena", "verdant", "vertex",
+        "vesper", "vessel", "vestige", "vibe", "victor", "video", "viking", "villa",
+        "vinegar", "vintage", "vinyl", "viola", "violet", "violin", "viper", "vireo",
+        "virgo", "vision", "vista", "vivid", "vixen", "vocal", "vodka", "vogue",
+        "voice", "volcano", "volley", "voltage", "vortex", "voyage", "vulcan", "vulture",
+        "waffle", "wagon", "walnut", "walrus", "waltz", "warden", "warbler", "washer",
+        "watch", "water", "wattle", "wave", "waxwing", "weaver", "wedge", "wharf",
+        "wheat", "wheel", "whippet", "whistle", "widget", "wildcat", "willow", "window",
+        "winger", "winter", "wizard", "wombat", "wonder", "woody", "wren", "yarrow",
+        "yellow", "yeoman", "yonder", "yucca", "zanzibar", "zebra", "zenith", "zephyr",
+        "zero", "zest", "zigzag", "zinc", "zinnia", "zipper", "zircon", "zodiac",
+    )
+
+    val wordCount: Int get() = WORDS.size
+
+    fun allWords(): List<String> = WORDS
+
+    fun randomWord(random: Random = SecureRandom()): String = WORDS[random.nextInt(WORDS.size)]
+}

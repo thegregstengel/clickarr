@@ -105,7 +105,9 @@ object ClickarrPalettes {
         onAccent = Color(0xFF060E24),
     )
 
-    val all: List<ClickarrPalette> = listOf(Default, Dark, Light, Dracula, Cable80s)
+    val baseThemes: List<ClickarrPalette> = listOf(Default, Dark, Light, Dracula)
+
+    val all: List<ClickarrPalette> = baseThemes + Cable80s
 
     fun byName(name: String?): ClickarrPalette = all.firstOrNull { it.name == name } ?: Default
 }
@@ -142,6 +144,7 @@ object ClickarrColors {
     val TextMuted: Color @Composable @ReadOnlyComposable get() = p.textMuted
 
     val FocusRing: Color @Composable @ReadOnlyComposable get() = p.focusRing
+    val OnAccent: Color @Composable @ReadOnlyComposable get() = p.onAccent
 
     val BrandGradient: Brush @Composable @ReadOnlyComposable get() = p.brandGradient
 }

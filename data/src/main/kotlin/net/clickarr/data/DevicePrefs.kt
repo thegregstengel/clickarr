@@ -156,7 +156,22 @@ class DevicePrefs(context: Context) {
     val theme: Flow<String> = store.data.map { it[THEME] ?: DEFAULT_THEME }
 
     suspend fun setTheme(name: String) {
-        store.edit { it[THEME] = name }
+        store.edit {
+            it[THEME] = name
+            it[CABLE_80S_MODE] = name == THEME_CABLE_80S
+        }
+    }
+
+    /** Settings, General, 80s Cable mode switch: overrides the active theme with the classic 80s palette. */
+    val cable80sMode: Flow<Boolean> = store.data.map {
+        it[CABLE_80S_MODE] ?: (it[THEME] == THEME_CABLE_80S)
+    }
+
+    suspend fun setCable80sMode(on: Boolean) {
+        store.edit {
+            it[CABLE_80S_MODE] = on
+            if (!on && it[THEME] == THEME_CABLE_80S) it[THEME] = DEFAULT_THEME
+        }
     }
 
     /** Settings, Playback, Channel bug: off, fade (default), or always. */
@@ -190,6 +205,7 @@ class DevicePrefs(context: Context) {
         const val DEFAULT_UI_SCALE = 0.65f
         const val MIN_UI_SCALE = 0.5f
         private val THEME = stringPreferencesKey("theme")
+        private val CABLE_80S_MODE = booleanPreferencesKey("cable_80s_mode")
         private val GUIDE_HOURS = intPreferencesKey("guide_hours")
         private val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         private val SYNC_MODE = stringPreferencesKey("sync_mode")
@@ -227,6 +243,7 @@ class DevicePrefs(context: Context) {
         const val MIN_GUIDE_HOURS = 3
         const val MAX_GUIDE_HOURS = 24
         const val DEFAULT_THEME = "default"
+        const val THEME_CABLE_80S = "cable80s"
 
         fun defaultDeviceName(): String = Build.MODEL.ifBlank { "Clickarr TV" }
     }
