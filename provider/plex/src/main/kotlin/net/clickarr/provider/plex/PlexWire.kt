@@ -95,6 +95,7 @@ internal data class PlexMedia(
     val container: String? = null,
     val videoCodec: String? = null,
     val audioCodec: String? = null,
+    val deletedAt: Long? = null,
     @SerialName("Part") val parts: List<PlexPart> = emptyList(),
 )
 
@@ -106,12 +107,13 @@ internal data class PlexPart(
     val container: String? = null,
     val accessible: Boolean? = null,
     val exists: Boolean? = null,
+    val deletedAt: Long? = null,
     @SerialName("Stream") val streams: List<PlexStream> = emptyList(),
 )
 
-internal fun PlexPart.isAvailable(): Boolean = accessible != false && exists != false
+internal fun PlexPart.isAvailable(): Boolean = accessible != false && exists != false && deletedAt == null
 
-internal fun PlexMedia.isAvailable(): Boolean = parts.isNotEmpty() && parts.all { it.isAvailable() }
+internal fun PlexMedia.isAvailable(): Boolean = deletedAt == null && parts.isNotEmpty() && parts.all { it.isAvailable() }
 
 /** One track of a part. streamType 1 is video, 2 audio, 3 subtitle; a subtitle with a [key] is a separate file. */
 @Serializable

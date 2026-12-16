@@ -247,6 +247,36 @@ class PlexVideosAndTrailersTest {
         val failed = plex.playbackSource(MediaRef(providerId, NativeItemId("56")), DeviceProfile.Conservative, Duration.ZERO)
         val err = failed.shouldBeInstanceOf<Outcome.Failure>().error
         err.shouldBeInstanceOf<ClickarrError.NotFound>().message shouldContain "unavailable"
+
+        server.takeRequest().requestUrl?.queryParameter("checkFiles") shouldBe "1"
+        server.takeRequest().requestUrl?.queryParameter("checkFiles") shouldBe "1"
+        server.takeRequest().requestUrl?.queryParameter("checkFiles") shouldBe "1"
+    }
+
+    @Test
+    fun `soft-deleted Plex parts and media versions are skipped even without accessible or exists flags`() = runTest {
+        val softDeletedFirst = """
+            {"MediaContainer":{"Metadata":[{
+              "ratingKey":"57","type":"movie","title":"Star Wars: Episode IV","duration":7200000,
+              "Media":[
+                {"id":20,"duration":7100000,"container":"mp4","videoCodec":"h264","audioCodec":"aac","width":1920,"height":1080,
+                 "Part":[{"id":200,"key":"/library/parts/200/old.mp4","deletedAt":1797365738}]},
+                {"id":21,"duration":7500000,"container":"mkv","videoCodec":"h264","audioCodec":"aac","width":1920,"height":1080,
+                 "Part":[{"id":201,"key":"/library/parts/201/new.mkv"}]}
+              ]
+            }]}}
+        """.trimIndent()
+        server.enqueue(jsonOk(softDeletedFirst))
+
+        val plex = provider()
+        val picked = plex.playbackSource(MediaRef(providerId, NativeItemId("57")), DeviceProfile.Conservative, Duration.ZERO)
+        val direct = picked.shouldBeInstanceOf<Outcome.Success<PlaybackSource.DirectPlay>>().value
+        direct.url shouldContain "/library/parts/201/new.mkv"
+
+        val meta = plexJson.decodeFromString(PlexResponse.serializer(), softDeletedFirst).container.metadata.single()
+        val mapped = mapper.movie(meta)
+        mapped.runtime shouldBe 7500.seconds
+        mapped.media.map { it.id } shouldBe listOf("21")
     }
 
     private fun jsonOk(body: String) =

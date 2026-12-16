@@ -153,22 +153,26 @@ internal class PlexMapper(private val provider: ProviderId) {
         else -> null
     }
 
-    /** File duration from the first media version, falling back to metadata duration. Never zero. */
+    /** File duration from the first available media version, falling back to metadata duration. Never zero. */
     fun runtime(m: PlexMetadata): Duration {
-        val ms = m.media.firstOrNull()?.duration ?: m.duration ?: 0L
+        val preferred = m.media.firstOrNull { it.isAvailable() } ?: m.media.firstOrNull()
+        val ms = preferred?.duration ?: m.duration ?: 0L
         return ms.coerceAtLeast(0L).milliseconds
     }
 
-    private fun versions(m: PlexMetadata): List<MediaVersion> = m.media.map { v ->
-        MediaVersion(
-            id = v.id?.toString() ?: "",
-            container = v.container,
-            videoCodec = v.videoCodec,
-            audioCodec = v.audioCodec,
-            width = v.width,
-            height = v.height,
-            bitrateKbps = v.bitrate,
-            duration = (v.duration ?: m.duration ?: 0L).milliseconds,
-        )
+    private fun versions(m: PlexMetadata): List<MediaVersion> {
+        val active = m.media.filter { it.isAvailable() }.ifEmpty { m.media }
+        return active.map { v ->
+            MediaVersion(
+                id = v.id?.toString() ?: "",
+                container = v.container,
+                videoCodec = v.videoCodec,
+                audioCodec = v.audioCodec,
+                width = v.width,
+                height = v.height,
+                bitrateKbps = v.bitrate,
+                duration = (v.duration ?: m.duration ?: 0L).milliseconds,
+            )
+        }
     }
 }

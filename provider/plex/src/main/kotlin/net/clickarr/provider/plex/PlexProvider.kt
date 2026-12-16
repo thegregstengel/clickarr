@@ -150,7 +150,7 @@ class PlexProvider(
         captions: CaptionRequest?,
         choice: PlaybackChoice?,
     ): Outcome<PlaybackSource> =
-        http.get(url("/library/metadata/${item.id.value}"), PlexResponse.serializer()).flatMap { r ->
+        http.get(url("/library/metadata/${item.id.value}", "checkFiles" to "1"), PlexResponse.serializer()).flatMap { r ->
             val m = r.container.metadata.firstOrNull()
                 ?: return@flatMap Outcome.Failure(ClickarrError.NotFound("No item ${item.id.value}"))
             val mediaIndex = plexMediaIndex(m.media, choice?.mediaId)
@@ -196,7 +196,7 @@ class PlexProvider(
         }
 
     override suspend fun playbackOptions(item: MediaRef, mediaId: String?): Outcome<PlaybackOptions> =
-        http.get(url("/library/metadata/${item.id.value}"), PlexResponse.serializer()).map { r ->
+        http.get(url("/library/metadata/${item.id.value}", "checkFiles" to "1"), PlexResponse.serializer()).map { r ->
             val m = r.container.metadata.firstOrNull() ?: return@map PlaybackOptions()
             val videos = m.media.mapIndexed { i, media ->
                 val baseLabel = plexVideoLabel(media)
